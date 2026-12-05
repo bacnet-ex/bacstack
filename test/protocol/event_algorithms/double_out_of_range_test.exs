@@ -993,6 +993,114 @@ defmodule BACnet.Protocol.EventAlgorithms.DoubleOutOfRangeTest do
     assert_raise ArgumentError, fn -> DoubleOutOfRange.update(state, status_flags: nil) end
   end
 
+  @recovery_now ~U[2026-01-01 12:00:00Z]
+  @recovery_delay 10
+
+  describe "recovery with a disabled limit" do
+    test "returns immediately from high_limit when the high limit is disabled" do
+      alarm = enter_limit_alarm(11.0, :high_limit)
+      limit_enable = %{alarm.limit_enable | high_limit_enable: false}
+
+      assert {:event, %{current_state: :normal, dt_normal: nil},
+              %Notify{exceeded_limit: 10.0, status_flags: %StatusFlags{in_alarm: false}}} =
+               alarm
+               |> DoubleOutOfRange.update(limit_enable: limit_enable)
+               |> DoubleOutOfRange.execute(@recovery_now)
+    end
+
+    test "returns immediately from low_limit when the low limit is disabled" do
+      alarm = enter_limit_alarm(-1.0, :low_limit)
+      limit_enable = %{alarm.limit_enable | low_limit_enable: false}
+
+      assert {:event, %{current_state: :normal, dt_normal: nil},
+              %Notify{exceeded_limit: +0.0, status_flags: %StatusFlags{in_alarm: false}}} =
+               alarm
+               |> DoubleOutOfRange.update(limit_enable: limit_enable)
+               |> DoubleOutOfRange.execute(@recovery_now)
+    end
+
+    test "evaluates the low limit on the next call after disabling the high limit" do
+      alarm = enter_limit_alarm(11.0, :high_limit)
+      limit_enable = %{alarm.limit_enable | high_limit_enable: false}
+
+      assert {:event, %{current_state: :normal} = normal, _notification} =
+               alarm
+               |> DoubleOutOfRange.update(limit_enable: limit_enable, monitored_value: -1.0)
+               |> DoubleOutOfRange.execute(@recovery_now)
+
+      assert {:event, %{current_state: :low_limit}, %{status_flags: %{in_alarm: true}}} =
+               DoubleOutOfRange.execute(normal, @recovery_now)
+    end
+
+    test "evaluates the high limit on the next call after disabling the low limit" do
+      alarm = enter_limit_alarm(-1.0, :low_limit)
+      limit_enable = %{alarm.limit_enable | low_limit_enable: false}
+
+      assert {:event, %{current_state: :normal} = normal, _notification} =
+               alarm
+               |> DoubleOutOfRange.update(limit_enable: limit_enable, monitored_value: 11.0)
+               |> DoubleOutOfRange.execute(@recovery_now)
+
+      assert {:event, %{current_state: :high_limit}, %{status_flags: %{in_alarm: true}}} =
+               DoubleOutOfRange.execute(normal, @recovery_now)
+    end
+
+    test "returns from high_limit after the normal delay below the disabled low limit" do
+      alarm = enter_limit_alarm(11.0, :high_limit)
+      limit_enable = %{alarm.limit_enable | low_limit_enable: false}
+      deadline = DateTime.add(@recovery_now, @recovery_delay, :second)
+
+      assert {:delayed_event, %{dt_normal: ^deadline} = pending} =
+               alarm
+               |> DoubleOutOfRange.update(limit_enable: limit_enable, monitored_value: -1.0)
+               |> DoubleOutOfRange.execute(@recovery_now)
+
+      assert {:delayed_event, ^pending} =
+               DoubleOutOfRange.execute(pending, DateTime.add(deadline, -1, :second))
+
+      assert {:event, %{current_state: :normal, dt_normal: nil},
+              %Notify{exceeded_limit: 10.0, status_flags: %StatusFlags{in_alarm: false}}} =
+               DoubleOutOfRange.execute(pending, deadline)
+    end
+
+    test "returns from low_limit after the normal delay above the disabled high limit" do
+      alarm = enter_limit_alarm(-1.0, :low_limit)
+      limit_enable = %{alarm.limit_enable | high_limit_enable: false}
+      deadline = DateTime.add(@recovery_now, @recovery_delay, :second)
+
+      assert {:delayed_event, %{dt_normal: ^deadline} = pending} =
+               alarm
+               |> DoubleOutOfRange.update(limit_enable: limit_enable, monitored_value: 11.0)
+               |> DoubleOutOfRange.execute(@recovery_now)
+
+      assert {:delayed_event, ^pending} =
+               DoubleOutOfRange.execute(pending, DateTime.add(deadline, -1, :second))
+
+      assert {:event, %{current_state: :normal, dt_normal: nil},
+              %Notify{exceeded_limit: +0.0, status_flags: %StatusFlags{in_alarm: false}}} =
+               DoubleOutOfRange.execute(pending, deadline)
+    end
+  end
+
+  defp enter_limit_alarm(monitored_value, event_state) do
+    parameters = %Params{
+      low_limit: 0.0,
+      high_limit: 10.0,
+      deadband: 1.0,
+      time_delay: 0,
+      time_delay_normal: @recovery_delay
+    }
+
+    limit_enable = %LimitEnable{low_limit_enable: true, high_limit_enable: true}
+
+    assert {:event, %{current_state: ^event_state} = alarm, _notification} =
+             monitored_value
+             |> DoubleOutOfRange.new(limit_enable, parameters)
+             |> DoubleOutOfRange.execute(@recovery_now)
+
+    alarm
+  end
+
   test "starts a fresh off-normal delay after the condition clears" do
     {algorithm, state, normal, high} = interrupted_delay_fixture(60)
     assert {:delayed_event, pending} = algorithm.execute(state)

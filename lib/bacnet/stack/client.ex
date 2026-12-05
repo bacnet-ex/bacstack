@@ -152,10 +152,11 @@ defmodule BACnet.Stack.Client do
             npci_id: NpciTarget.t() | nil,
             apdu: Protocol.apdu(),
             send_opts: Keyword.t(),
-            call_ref: term(),
+            call_ref: GenServer.from(),
             retry_count: non_neg_integer(),
-            timer: reference(),
-            monotonic_time: integer()
+            monotonic_time: integer(),
+            response_endpoint: SegmentationEndpoint.t() | nil,
+            timer: reference() | nil
           }
 
     @fields [
@@ -167,6 +168,7 @@ defmodule BACnet.Stack.Client do
       :call_ref,
       :retry_count,
       :monotonic_time,
+      :response_endpoint,
       :timer
     ]
     @enforce_keys @fields
@@ -533,7 +535,10 @@ defmodule BACnet.Stack.Client do
   The client will keep track of sent confirmed service requests and automatically
   re-send the APDUs, if the APDU times out, without a response from the remote
   BACnet server. If the maximum APDU retry count gets reached,
-  `{:error, :apdu_timeout}` will be returned.
+  `{:error, :apdu_timeout}` will be returned. Once a segmented response starts,
+  the `BACnet.Stack.SegmentsStore` process controls the receive timeout.
+  If the sequence expires, the call returns `{:error, :apdu_timeout}`
+  without retrying the request.
 
   This function returns, for confirmed service requests, after receiving the
   response from the remote BACnet server, for everything else almost immediately.
@@ -1044,7 +1049,7 @@ defmodule BACnet.Stack.Client do
 
     Telemetry.execute_client_transport_message(self(), data, state)
 
-    new_state = handle_raw_apdu(source_address, bvlc, npci, raw_apdu, portal, state)
+    new_state = handle_raw_apdu(source_address, bvlc, npci, raw_apdu, portal, nil, state)
 
     {:noreply, new_state}
   end
@@ -1054,7 +1059,7 @@ defmodule BACnet.Stack.Client do
         %State{} = state
       ) do
     case Map.fetch(state.apdu_timers, key) do
-      {:ok, timer} ->
+      {:ok, %ApduTimer{response_endpoint: nil} = timer} ->
         if SegmentationEndpoint.new(
              state.transport_mod,
              timer.portal,
@@ -1066,40 +1071,41 @@ defmodule BACnet.Stack.Client do
           {:noreply, state}
         end
 
-      :error ->
+      _other ->
         {:noreply, state}
     end
   end
 
-  def handle_info({:apdu_timer, key}, %State{opts: %{apdu_retries: max_retry}} = state) do
+  def handle_info({:timeout, {:segmented_response, key, call_ref}}, %State{} = state) do
+    case Map.fetch(state.apdu_timers, key) do
+      {:ok, %ApduTimer{call_ref: ^call_ref, response_endpoint: %SegmentationEndpoint{}} = timer} ->
+        {:noreply, finish_apdu_timeout(key, timer, state)}
+
+      _other ->
+        {:noreply, state}
+    end
+  end
+
+  def handle_info(
+        {:timeout, timer_ref, {:apdu_timer, key}},
+        %State{opts: %{apdu_retries: max_retry}} = state
+      )
+      when is_reference(timer_ref) do
     # If remote server takes too long to reply, send APDU again
     # for n times and if still no reply, abort and reply to call
     log_debug(fn -> "Client: Received APDU timer message for #{inspect(key)}" end)
 
     new_state =
       case Map.fetch(state.apdu_timers, key) do
-        {:ok, %ApduTimer{retry_count: retry} = timer} when retry >= max_retry ->
+        {:ok, %ApduTimer{timer: ^timer_ref, retry_count: retry} = timer}
+        when retry >= max_retry ->
           log_debug(fn ->
             "Client: APDU timer #{inspect(key)} has reached max retry count, removing"
           end)
 
-          Telemetry.execute_client_request_apdu_timer(self(), timer, state)
+          finish_apdu_timeout(key, timer, state)
 
-          GenServer.reply(timer.call_ref, {:error, :apdu_timeout})
-
-          # Update state
-          new_state = %{state | apdu_timers: Map.delete(state.apdu_timers, key)}
-
-          # Return invoke ID to map
-          case key do
-            {_dest, _dev, invoke_id} when not is_nil(invoke_id) ->
-              update_free_invoke_ids(timer.destination, timer.npci_id, invoke_id, new_state)
-
-            _other ->
-              new_state
-          end
-
-        {:ok, %ApduTimer{} = timer} ->
+        {:ok, %ApduTimer{timer: ^timer_ref} = timer} ->
           case send_data(
                  timer.apdu,
                  timer.send_opts,
@@ -1123,10 +1129,10 @@ defmodule BACnet.Stack.Client do
                         timer
                         | retry_count: timer.retry_count + 1,
                           timer:
-                            Process.send_after(
+                            :erlang.start_timer(
+                              state.opts.apdu_timeout + @apdu_timer_offset,
                               self(),
-                              {:apdu_timer, key},
-                              state.opts.apdu_timeout + @apdu_timer_offset
+                              {:apdu_timer, key}
                             )
                       }
                     end)
@@ -1145,15 +1151,13 @@ defmodule BACnet.Stack.Client do
                       %{
                         timer
                         | timer:
-                            Process.send_after(self(), {:apdu_timer, key}, @apdu_timer_offset)
+                            :erlang.start_timer(@apdu_timer_offset, self(), {:apdu_timer, key})
                       }
                     end)
               }
-
-              state
           end
 
-        :error ->
+        _other ->
           state
       end
 
@@ -1283,10 +1287,10 @@ defmodule BACnet.Stack.Client do
                         timer
                         | retry_count: timer.retry_count + 1,
                           timer:
-                            Process.send_after(
+                            :erlang.start_timer(
+                              state.opts.apdu_timeout + @apdu_timer_offset,
                               self(),
-                              {:apdu_timer, key},
-                              state.opts.apdu_timeout + @apdu_timer_offset
+                              {:apdu_timer, key}
                             )
                       }
                     end)
@@ -1325,13 +1329,7 @@ defmodule BACnet.Stack.Client do
         ) :: State.t()
   defp handle_segmentation_control(source_address, bvlc, npci, %type{} = apdu, portal, state)
        when type in [APDU.SegmentACK, APDU.Abort, APDU.Error, APDU.Reject, APDU.SimpleACK] do
-    endpoint =
-      SegmentationEndpoint.new(
-        state.transport_mod,
-        portal,
-        segmentation_peer(source_address, bvlc),
-        destination: npci.source
-      )
+    endpoint = incoming_segmentation_endpoint(source_address, bvlc, npci, portal, state)
 
     if type in [APDU.SegmentACK, APDU.Abort, APDU.Error, APDU.Reject] do
       case Segmentator.handle_apdu(state.segmentator, endpoint, apdu) do
@@ -1401,12 +1399,22 @@ defmodule BACnet.Stack.Client do
 
   defp segmentation_peer(source_address, _bvlc), do: source_address
 
+  defp incoming_segmentation_endpoint(source_address, bvlc, %NPCI{} = npci, portal, state) do
+    SegmentationEndpoint.new(
+      state.transport_mod,
+      portal,
+      segmentation_peer(source_address, bvlc),
+      destination: npci.source
+    )
+  end
+
   @spec handle_raw_apdu(
           term(),
           Protocol.bvlc(),
           NPCI.t(),
           binary(),
           TransportBehaviour.portal(),
+          {State.app_timer_key(), ApduTimer.t()} | nil,
           State.t()
         ) :: State.t()
   defp handle_raw_apdu(
@@ -1415,6 +1423,7 @@ defmodule BACnet.Stack.Client do
          %NPCI{} = npci,
          raw_apdu,
          portal,
+         assembled_response,
          %State{transport_mod: trans_mod} = state
        ) do
     case APDU.decode(raw_apdu) do
@@ -1430,36 +1439,22 @@ defmodule BACnet.Stack.Client do
             "more_follows: #{inspect(incomplete.more_follows)}"
         end)
 
-        # Derive NPCI ID from NPCI source
-        npci_id = npci.source
+        endpoint = incoming_segmentation_endpoint(source_address, bvlc, npci, portal, state)
 
-        reply_key = {source_address, npci_id, incomplete.invoke_id}
+        response = find_segmented_response_timer(incomplete, source_address, endpoint, state)
 
-        # When we receive a segmented response, we need to reset the APDU timer,
-        # because with many segments, the single timeout (default 3s) is too short
-        # The SegmentsStore module handles individual segment timeouts
-        state =
-          case Map.fetch(state.apdu_timers, reply_key) do
-            {:ok, %ApduTimer{timer: ptimer} = timer}
-            when not incomplete.server and not is_nil(ptimer) ->
-              Process.cancel_timer(ptimer)
+        receive_opts =
+          case response do
+            {key, %ApduTimer{response_endpoint: nil, call_ref: call_ref}}
+            when incomplete.sequence_number == 0 ->
+              [
+                destination: npci.source,
+                callback_to: self(),
+                callback_msg: {:segmented_response, key, call_ref}
+              ]
 
-              %{
-                state
-                | apdu_timers:
-                    Map.put(state.apdu_timers, reply_key, %{
-                      timer
-                      | timer:
-                          Process.send_after(
-                            self(),
-                            {:apdu_timer, reply_key},
-                            trunc(state.opts.apdu_timeout + @apdu_timer_offset)
-                          )
-                    })
-              }
-
-            _else ->
-              state
+            _other ->
+              [destination: npci.source]
           end
 
         incomplete_apdu =
@@ -1470,13 +1465,13 @@ defmodule BACnet.Stack.Client do
             incomplete
           end
 
-        case SegmentsStore.segment(
+        case SegmentsStore.segment_and_report_start(
                state.segments_store,
                incomplete_apdu,
                trans_mod,
                portal,
-               segmentation_peer(source_address, bvlc),
-               destination: npci.source
+               endpoint.address,
+               receive_opts
              ) do
           {:ok, complete_data} ->
             log_debug(fn ->
@@ -1494,9 +1489,9 @@ defmodule BACnet.Stack.Client do
               state
             )
 
-            handle_raw_apdu(source_address, bvlc, npci, complete_data, portal, state)
+            handle_raw_apdu(source_address, bvlc, npci, complete_data, portal, response, state)
 
-          :incomplete ->
+          status when status in [:started, :incomplete] ->
             Telemetry.execute_client_inc_apdu_segmentation_incomplete(
               self(),
               source_address,
@@ -1507,7 +1502,7 @@ defmodule BACnet.Stack.Client do
               state
             )
 
-            state
+            start_segmented_response(status, response, endpoint, state)
 
           {:error, err, cancelled} ->
             log_debug(fn ->
@@ -1527,7 +1522,12 @@ defmodule BACnet.Stack.Client do
               state
             )
 
-            state
+            # If the sequence already expired, its timeout callback is pending.
+            if cancelled and err != :invalid_apdu_in_this_state_missing_id do
+              finish_segmented_response_error(response, err, state)
+            else
+              state
+            end
         end
 
       {:error, err} ->
@@ -1540,6 +1540,8 @@ defmodule BACnet.Stack.Client do
           err,
           state
         )
+
+        state = finish_segmented_response_error(assembled_response, err, state)
 
         if is_tuple(err) and is_atom(elem(err, 0)) and
              String.starts_with?("#{elem(err, 0)}", "unknown_") do
@@ -1576,6 +1578,33 @@ defmodule BACnet.Stack.Client do
 
     #     state
   end
+
+  defp find_segmented_response_timer(
+         %IncompleteAPDU{server: false, invoke_id: invoke_id},
+         source_address,
+         %SegmentationEndpoint{portal: portal} = endpoint,
+         state
+       ) do
+    case find_apdu_timer_for_response(source_address, endpoint, invoke_id, state) do
+      {_key, %ApduTimer{portal: ^portal}} = pending -> pending
+      _other -> nil
+    end
+  end
+
+  defp find_segmented_response_timer(_incomplete, _source_address, _endpoint, _state), do: nil
+
+  defp start_segmented_response(
+         :started,
+         {key, %ApduTimer{response_endpoint: nil} = timer},
+         endpoint,
+         state
+       ) do
+    if timer.timer, do: Process.cancel_timer(timer.timer)
+    receiving = %ApduTimer{timer | timer: nil, response_endpoint: endpoint}
+    %{state | apdu_timers: Map.put(state.apdu_timers, key, receiving)}
+  end
+
+  defp start_segmented_response(_status, _response, _endpoint, state), do: state
 
   @spec handle_apdu(
           term(),
@@ -1907,7 +1936,9 @@ defmodule BACnet.Stack.Client do
          %State{} = state
        )
        when type in [APDU.ComplexACK, APDU.SimpleACK] do
-    case remove_apdu_timer_for_response(source_address, apdu, npci_id, state) do
+    endpoint = incoming_segmentation_endpoint(source_address, bvlc, npci, portal, state)
+
+    case remove_apdu_timer_for_response(source_address, endpoint, apdu.invoke_id, state) do
       {nil, new_state} ->
         send_notification_apdu(
           ref,
@@ -1960,7 +1991,9 @@ defmodule BACnet.Stack.Client do
          %State{} = state
        )
        when type in [APDU.Abort, APDU.Error, APDU.Reject] do
-    case remove_apdu_timer_for_response(source_address, apdu, npci_id, state) do
+    endpoint = incoming_segmentation_endpoint(source_address, bvlc, npci, portal, state)
+
+    case remove_apdu_timer_for_response(source_address, endpoint, apdu.invoke_id, state) do
       {nil, new_state} ->
         send_notification_apdu(
           ref,
@@ -2013,48 +2046,69 @@ defmodule BACnet.Stack.Client do
 
   @spec remove_apdu_timer_for_response(
           term(),
-          Protocol.apdu(),
-          NpciTarget.t() | nil,
+          SegmentationEndpoint.t(),
+          byte(),
           State.t()
         ) ::
           {ApduTimer.t() | nil, State.t()}
-  defp remove_apdu_timer_for_response(
+  defp remove_apdu_timer_for_response(source_address, endpoint, invoke_id, state) do
+    case find_apdu_timer_for_response(source_address, endpoint, invoke_id, state) do
+      {key, timer} -> {timer, remove_apdu_timer(key, timer, state)}
+      nil -> {nil, state}
+    end
+  end
+
+  defp find_apdu_timer_for_response(
          source_address,
-         %{invoke_id: invoke_id} = _apdu,
-         npci_id,
+         %SegmentationEndpoint{npci: npci_id} = endpoint,
+         invoke_id,
+         %State{apdu_timers: apdu_timers}
+       ) do
+    key = {source_address, npci_id, invoke_id}
+
+    # Try the generic request key when there is no request for the routed source.
+    {key, timer} =
+      case Map.fetch(apdu_timers, key) do
+        {:ok, timer} ->
+          {key, timer}
+
+        :error ->
+          generic_key = {source_address, nil, invoke_id}
+          {generic_key, Map.get(apdu_timers, generic_key)}
+      end
+
+    case timer do
+      %ApduTimer{response_endpoint: receiving}
+      when is_nil(receiving) or receiving == endpoint ->
+        {key, timer}
+
+      _other ->
+        nil
+    end
+  end
+
+  defp finish_segmented_response_error(
+         {key, %ApduTimer{response_endpoint: %SegmentationEndpoint{}} = timer},
+         error,
          state
        ) do
-    reply_key = {source_address, npci_id, invoke_id}
+    GenServer.reply(timer.call_ref, {:error, error})
+    remove_apdu_timer(key, timer, state)
+  end
 
-    case Map.fetch(state.apdu_timers, reply_key) do
-      {:ok, %ApduTimer{} = timer} ->
-        if timer.timer, do: Process.cancel_timer(timer.timer)
+  defp finish_segmented_response_error(_response, _error, state), do: state
 
-        new_state = update_free_invoke_ids(timer.destination, timer.npci_id, invoke_id, state)
-        {timer, %{new_state | apdu_timers: Map.delete(state.apdu_timers, reply_key)}}
+  defp finish_apdu_timeout(key, %ApduTimer{} = timer, state) do
+    Telemetry.execute_client_request_apdu_timer(self(), timer, state)
+    GenServer.reply(timer.call_ref, {:error, :apdu_timeout})
+    remove_apdu_timer(key, timer, state)
+  end
 
-      _else ->
-        # If npci_id is not nil and we didn't find a APDU timer,
-        # try to find a generic one (with explicit nil)
-        if npci_id do
-          reply_key2 = {source_address, nil, invoke_id}
+  defp remove_apdu_timer({_dest, _npci, invoke_id} = key, %ApduTimer{} = timer, state) do
+    if timer.timer, do: Process.cancel_timer(timer.timer)
 
-          case Map.fetch(state.apdu_timers, reply_key2) do
-            {:ok, %ApduTimer{} = timer} ->
-              if timer.timer, do: Process.cancel_timer(timer.timer)
-
-              new_state =
-                update_free_invoke_ids(timer.destination, nil, invoke_id, state)
-
-              {timer, %{new_state | apdu_timers: Map.delete(state.apdu_timers, reply_key2)}}
-
-            _else ->
-              {nil, state}
-          end
-        else
-          {nil, state}
-        end
-    end
+    new_state = update_free_invoke_ids(timer.destination, timer.npci_id, invoke_id, state)
+    %{new_state | apdu_timers: Map.delete(state.apdu_timers, key)}
   end
 
   @spec send_notification_apdu(
@@ -2251,16 +2305,17 @@ defmodule BACnet.Stack.Client do
                 # so we only need to wait for it to timeout (or possibly get a reply)
                 retry_count: if(apdu_too_long, do: state.opts.apdu_retries, else: 0),
                 monotonic_time: sys_mono_time,
+                response_endpoint: nil,
                 # If we're sending segmented,
                 # the timer will be setup when the Segmentator reports back
                 timer:
                   if(apdu_too_long,
                     do: nil,
                     else:
-                      Process.send_after(
+                      :erlang.start_timer(
+                        trunc(state.opts.apdu_timeout + @apdu_timer_offset),
                         self(),
-                        {:apdu_timer, key},
-                        trunc(state.opts.apdu_timeout + @apdu_timer_offset)
+                        {:apdu_timer, key}
                       )
                   )
               }

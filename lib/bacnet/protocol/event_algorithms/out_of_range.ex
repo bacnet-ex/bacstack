@@ -117,29 +117,32 @@ defmodule BACnet.Protocol.EventAlgorithms.OutOfRange do
     current_normal = state.current_state == @const_normal
     current_high_limit = state.current_state == @const_high_limit
     current_low_limit = state.current_state == @const_low_limit
+    high_limit_enabled = state.limit_enable.high_limit_enable
+    low_limit_enabled = state.limit_enable.low_limit_enable
+    value_changed = state.last_value != state.monitored_value
+
+    active_limit_disabled =
+      (current_high_limit and not high_limit_enabled) or
+        (current_low_limit and not low_limit_enabled)
 
     normal_event =
-      (((current_high_limit and
-           state.monitored_value < state.parameters.high_limit - state.parameters.deadband and
-           state.monitored_value > state.parameters.low_limit) or
-          (current_low_limit and
-             state.monitored_value > state.parameters.low_limit + state.parameters.deadband and
-             state.monitored_value < state.parameters.high_limit)) and
-         state.last_value != state.monitored_value) or
-        (current_high_limit and not state.limit_enable.high_limit_enable) or
-        (current_low_limit and not state.limit_enable.low_limit_enable)
+      not active_limit_disabled and value_changed and
+        ((current_high_limit and
+            state.monitored_value < state.parameters.high_limit - state.parameters.deadband and
+            (not low_limit_enabled or state.monitored_value > state.parameters.low_limit)) or
+           (current_low_limit and
+              state.monitored_value > state.parameters.low_limit + state.parameters.deadband and
+              (not high_limit_enabled or state.monitored_value < state.parameters.high_limit)))
 
     high_event =
-      state.limit_enable.high_limit_enable and
-        (current_normal or current_low_limit) and
-        state.monitored_value > state.parameters.high_limit and
-        state.last_value != state.monitored_value
+      high_limit_enabled and
+        (current_normal or (current_low_limit and value_changed)) and
+        state.monitored_value > state.parameters.high_limit
 
     low_event =
-      state.limit_enable.low_limit_enable and
-        (current_normal or current_high_limit) and
-        state.monitored_value < state.parameters.low_limit and
-        state.last_value != state.monitored_value
+      low_limit_enabled and
+        (current_normal or (current_high_limit and value_changed)) and
+        state.monitored_value < state.parameters.low_limit
 
     offnormal_event = high_event or low_event
 
@@ -167,6 +170,9 @@ defmodule BACnet.Protocol.EventAlgorithms.OutOfRange do
 
     {event, new_event_state} =
       cond do
+        active_limit_disabled ->
+          {true, @const_normal}
+
         offnormal_event and offnormal_dt == nil ->
           {true, offnormal_state}
 
@@ -174,10 +180,10 @@ defmodule BACnet.Protocol.EventAlgorithms.OutOfRange do
           {true, offnormal_state}
 
         normal_event and normal_dt == nil ->
-          {true, Constants.macro_assert_name(:event_state, :normal)}
+          {true, @const_normal}
 
         normal_event and DateTime.compare(now, normal_dt) != :lt ->
-          {true, Constants.macro_assert_name(:event_state, :normal)}
+          {true, @const_normal}
 
         true ->
           {false, state.current_state}

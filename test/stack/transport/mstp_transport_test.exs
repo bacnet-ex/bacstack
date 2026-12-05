@@ -710,7 +710,7 @@ defmodule BACnet.Stack.Transport.MstpTransportTest do
 
   test "a segmented complex ack binary expects a reply" do
     %{transport: transport, peer: peer} = start_master!(local_address: 4)
-    assert :ok = MstpTransport.send(transport, 8, <<0x34, 1, 0>>)
+    assert :ok = MstpTransport.send(transport, 8, <<0x38, 1, 0>>)
     write_frame!(peer, token_frame(4, 1))
     frame = await_uart(peer)
     assert :binary.at(frame, 2) == 5

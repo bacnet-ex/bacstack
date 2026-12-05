@@ -582,7 +582,7 @@ defmodule BACnet.Stack.ClientCoverageTest do
       assert_receive {:fake_transport_send, @dest, data, _opts}, 1_000
       assert {:ok, %APDU.ConfirmedServiceRequest{invoke_id: invoke_id}} = APDU.decode(data)
 
-      send(client, {:apdu_timer, {@dest, nil, invoke_id}})
+      fire_apdu_timer(client, {@dest, nil, invoke_id})
       assert {:error, :apdu_timeout} = Task.await(task)
     end
 
@@ -609,7 +609,7 @@ defmodule BACnet.Stack.ClientCoverageTest do
     )
 
     sync(client)
-    send(client, {:apdu_timer, {@dest, nil, 0}})
+    fire_apdu_timer(client, {@dest, nil, 0})
     assert {:error, :apdu_timeout} = Task.await(task)
   end
 
@@ -642,7 +642,7 @@ defmodule BACnet.Stack.ClientCoverageTest do
         :requester, {:missing, nil, 4}}}
     )
 
-    send(client, {:apdu_timer, {:missing, nil, 4}})
+    send(client, {:timeout, make_ref(), {:apdu_timer, {:missing, nil, 4}}})
     assert {FakeTransport, ^transport, ^transport} = Client.get_transport(client)
   end
 
@@ -661,7 +661,7 @@ defmodule BACnet.Stack.ClientCoverageTest do
                if :counters.get(attempts, 1) == 1, do: {:error, :down}, else: :ok
              end)
 
-    send(client, {:apdu_timer, {@dest, nil, 0}})
+    fire_apdu_timer(client, {@dest, nil, 0})
     assert_receive {:fake_transport_send, @dest, ^original, _}
     assert_receive {:fake_transport_send, @dest, ^original, _}
     sync(client)
@@ -911,7 +911,7 @@ defmodule BACnet.Stack.ClientCoverageTest do
 
     assert_receive {:fake_transport_send, @dest, data, _opts}
     assert {:ok, %APDU.ConfirmedServiceRequest{invoke_id: 0}} = APDU.decode(data)
-    send(client, {:apdu_timer, {@dest, target, 0}})
+    fire_apdu_timer(client, {@dest, target, 0})
     assert {:error, :apdu_timeout} = Task.await(task)
 
     task =
@@ -1046,6 +1046,84 @@ defmodule BACnet.Stack.ClientCoverageTest do
     end
 
     assert {:ok, %APDU.ComplexACK{invoke_id: 0, service: :read_property}} = Task.await(task)
+  end
+
+  test "a segmented response timeout releases the invoke ID without resending the request", %{
+    client: client,
+    transport: transport,
+    store: store
+  } do
+    target = %NpciTarget{net: 2, address: <<15>>}
+    npci = NPCI.new(source: target)
+    endpoint = SegmentationEndpoint.new(FakeTransport, transport, @dest, destination: target)
+    request_key = {@dest, nil, 0}
+    sequence_key = {endpoint, :requester, 0}
+    [first | rest] = segmented_complex_ack(0)
+
+    task = Task.async(fn -> Client.send(client, @dest, ApduFactory.read_property()) end)
+    assert_receive {:fake_transport_send, @dest, raw, _opts}
+    assert {:ok, %APDU.ConfirmedServiceRequest{invoke_id: 0}} = APDU.decode(raw)
+    request_timer = :sys.get_state(client).apdu_timers[request_key].timer
+
+    # A fragment that cannot start a sequence leaves the request timer running.
+    send(client, incoming(transport, hd(rest), npci))
+    sync(client)
+    assert_received {:fake_transport_send, @dest, %APDU.Abort{}, _opts}
+    assert :sys.get_state(client).apdu_timers[request_key].timer == request_timer
+
+    send(client, incoming(transport, first, npci))
+    sync(client)
+    assert_received {:fake_transport_send, @dest, %APDU.SegmentACK{}, [destination: ^target]}
+    assert Process.read_timer(request_timer) == false
+
+    assert %{timer: nil, response_endpoint: ^endpoint} =
+             :sys.get_state(client).apdu_timers[request_key]
+
+    # Simulate a request timer message which was already in the mailbox.
+    send(client, {:timeout, request_timer, {:apdu_timer, request_key}})
+    sync(client)
+    refute_received {:fake_transport_send, _, _, _}
+
+    sequence = :sys.get_state(store).sequences[sequence_key]
+    callback = {:timeout, sequence.callback_msg}
+    Process.cancel_timer(sequence.timer)
+    send(store, {:timeout, sequence.timer, sequence_key})
+    assert {:error, :apdu_timeout} = Task.await(task)
+    assert :sys.get_state(store).sequences == %{}
+    refute_received {:fake_transport_send, _, _, _}
+
+    next_task = Task.async(fn -> Client.send(client, @dest, ApduFactory.read_property()) end)
+    assert_receive {:fake_transport_send, @dest, raw, _opts}
+    assert {:ok, %APDU.ConfirmedServiceRequest{invoke_id: 0}} = APDU.decode(raw)
+    send(client, incoming(transport, first, npci))
+    sync(client)
+    send(client, callback)
+
+    for segment <- rest do
+      send(client, incoming(transport, segment, npci))
+    end
+
+    assert {:ok, %APDU.ComplexACK{invoke_id: 0}} = Task.await(next_task)
+  end
+
+  test "a synchronous store abort completes the pending segmented response", %{
+    client: client,
+    transport: transport,
+    store: store
+  } do
+    assert :ok = SegmentsStore.configure(store, max_segments: 2)
+    task = Task.async(fn -> Client.send(client, @dest, ApduFactory.read_property()) end)
+    assert_receive {:fake_transport_send, @dest, _, _}
+
+    [first, second | _rest] = segmented_complex_ack(0)
+    send(client, incoming(transport, first))
+    assert_receive {:fake_transport_send, @dest, %APDU.SegmentACK{}, _}
+
+    send(client, incoming(transport, second))
+    assert_receive {:fake_transport_send, @dest, %APDU.Abort{reason: :buffer_overflow}, _}
+
+    assert {:error, :too_many_segments} = Task.await(task)
+    assert :sys.get_state(client).apdu_timers == %{}
   end
 
   test "an unrelated segmented request leaves a confirmed send usable", %{
@@ -1612,6 +1690,12 @@ defmodule BACnet.Stack.ClientCoverageTest do
   defp incoming(portal, raw, npci \\ NPCI.new([])) do
     {:bacnet_transport, {:test, FakeTransport}, @dest,
      {:apdu, :original_unicast, npci, IO.iodata_to_binary(raw)}, portal}
+  end
+
+  defp fire_apdu_timer(client, key) do
+    timer = :sys.get_state(client).apdu_timers[key].timer
+    Process.cancel_timer(timer)
+    send(client, {:timeout, timer, {:apdu_timer, key}})
   end
 
   defp deliver(client, source, apdu, portal, npci \\ NPCI.new([])) do

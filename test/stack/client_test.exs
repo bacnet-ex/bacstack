@@ -266,11 +266,16 @@ defmodule BACnet.Stack.ClientTest do
       task = Task.async(fn -> Client.send(client, @dest, ApduFactory.read_property()) end)
       assert_receive {:fake_transport_send, @dest, _data, _opts}
 
-      send(client, {:apdu_timer, {@dest, nil, 0}})
+      key = {@dest, nil, 0}
+      timer = :sys.get_state(client).apdu_timers[key].timer
+      Process.cancel_timer(timer)
+      send(client, {:timeout, timer, {:apdu_timer, key}})
       assert_receive {:fake_transport_send, @dest, data, _opts}
       {:ok, %APDU.ConfirmedServiceRequest{invoke_id: 0}} = APDU.decode(data)
 
-      send(client, {:apdu_timer, {@dest, nil, 0}})
+      timer = :sys.get_state(client).apdu_timers[key].timer
+      Process.cancel_timer(timer)
+      send(client, {:timeout, timer, {:apdu_timer, key}})
       assert {:error, :apdu_timeout} = Task.await(task)
     end
 

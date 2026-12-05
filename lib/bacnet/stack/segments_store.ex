@@ -73,7 +73,9 @@ defmodule BACnet.Stack.SegmentsStore do
             last_sequence_time: integer() | nil,
             duplicate_count: non_neg_integer(),
             timeout_count: non_neg_integer(),
-            monotonic_time: integer()
+            monotonic_time: integer(),
+            callback_to: pid() | nil,
+            callback_msg: term()
           }
 
     @fields [
@@ -93,7 +95,9 @@ defmodule BACnet.Stack.SegmentsStore do
       :last_sequence_time,
       :duplicate_count,
       :timeout_count,
-      :monotonic_time
+      :monotonic_time,
+      :callback_to,
+      :callback_msg
     ]
     @enforce_keys @fields
     defstruct @fields
@@ -209,7 +213,9 @@ defmodule BACnet.Stack.SegmentsStore do
   end
 
   @doc """
-  Sends a segment to the Store to be handled. `cancel` specifies whether segmentation is aborted/cancelled.
+  Sends a segment to the Store to be handled.
+
+  `cancel` specifies whether segmentation is aborted/cancelled.
 
   If no sequence exists for the transport module, portal, source address, complete NPCI target and invoke ID,
   one will be created automatically. Sequences aborted by the Store are automatically removed from it and
@@ -220,8 +226,13 @@ defmodule BACnet.Stack.SegmentsStore do
 
   This module sends answers directly to the remote BACnet device, as such the transport module and portal needs to be specified.
 
-  The `opts` argument will be passed on to the transport module's send function without modification.
-  Its effective NPCI destination also scopes the sequence (see `BACnet.Stack.SegmentationEndpoint.new/4`).
+  The following options are read when the first segment starts a sequence:
+
+  - `callback_to: pid()` - Optional. Receives a message when the sequence expires.
+  - `callback_msg: term()` - Optional. The message has the form `{:timeout, callback_msg}`.
+
+  The remaining options are passed to the transport module's send function.
+  Their effective NPCI destination also scopes the sequence (see `BACnet.Stack.SegmentationEndpoint.new/4`).
   """
   @spec segment(
           server(),
@@ -239,6 +250,38 @@ defmodule BACnet.Stack.SegmentsStore do
         portal,
         source_address,
         opts \\ []
+      )
+      when is_server(server) and is_list(opts) do
+    case segment_and_report_start(server, incomplete, transport, portal, source_address, opts) do
+      :started -> :incomplete
+      result -> result
+    end
+  end
+
+  @doc """
+  Sends a segment to the Store to be handled.
+
+  Returns `:started` when the segment starts a new sequence and
+  more segments are expected.
+
+  See `segment/6` for behaviour, options and other return values.
+  """
+  @spec segment_and_report_start(
+          server(),
+          IncompleteAPDU.t(),
+          module(),
+          TransportBehaviour.portal(),
+          term(),
+          Keyword.t()
+        ) ::
+          :started | :incomplete | {:ok, binary()} | {:error, term(), boolean()}
+  def segment_and_report_start(
+        server,
+        %IncompleteAPDU{} = incomplete,
+        transport,
+        portal,
+        source_address,
+        opts
       )
       when is_server(server) and is_list(opts) do
     if transport.valid_destination?(source_address) do
@@ -332,7 +375,7 @@ defmodule BACnet.Stack.SegmentsStore do
 
   def handle_call(
         {:segment, %IncompleteAPDU{} = incomplete, {module, portal} = transport, source_addr,
-         send_opts},
+         opts},
         _from,
         %State{} = state
       ) do
@@ -340,6 +383,9 @@ defmodule BACnet.Stack.SegmentsStore do
       "SegmentsStore: Received segment request for " <>
         "#{inspect(source_addr)}:#{inspect(incomplete.invoke_id)}"
     end)
+
+    {callback_to, opts} = Keyword.pop(opts, :callback_to)
+    {callback_msg, send_opts} = Keyword.pop(opts, :callback_msg)
 
     endpoint = SegmentationEndpoint.new(module, portal, source_addr, send_opts)
     id = {endpoint, SegmentationEndpoint.incoming_role(incomplete), incomplete.invoke_id}
@@ -404,7 +450,15 @@ defmodule BACnet.Stack.SegmentsStore do
         true ->
           # Valid APDU
           sequence =
-            get_or_create_sequence(incomplete, id, transport, source_addr, send_opts, state)
+            get_or_create_sequence(
+              incomplete,
+              id,
+              transport,
+              source_addr,
+              send_opts,
+              {callback_to, callback_msg},
+              state
+            )
 
           if has_id do
             Process.cancel_timer(sequence.timer)
@@ -503,6 +557,7 @@ defmodule BACnet.Stack.SegmentsStore do
                 {{:error, err_code, false}, new}
             end
 
+          reply = if reply == :incomplete and not has_id, do: :started, else: reply
           {reply, handle_segment_compute_state(state, id, new_sequence)}
       end
 
@@ -592,6 +647,10 @@ defmodule BACnet.Stack.SegmentsStore do
 
               Telemetry.execute_segments_store_sequence_stop(self(), sequence, :timeout, state)
 
+              if is_pid(sequence.callback_to) do
+                send(sequence.callback_to, {:timeout, sequence.callback_msg})
+              end
+
               :drop
             else
               Telemetry.execute_segments_store_sequence_error(
@@ -625,6 +684,7 @@ defmodule BACnet.Stack.SegmentsStore do
          {module, portal},
          source_addr,
          send_opts,
+         {callback_to, callback_msg},
          %State{} = state
        ) do
     case Map.fetch(state.sequences, id) do
@@ -664,7 +724,9 @@ defmodule BACnet.Stack.SegmentsStore do
           last_sequence_time: nil,
           duplicate_count: 0,
           timeout_count: 0,
-          monotonic_time: System.monotonic_time()
+          monotonic_time: System.monotonic_time(),
+          callback_to: callback_to,
+          callback_msg: callback_msg
         }
 
         Telemetry.execute_segments_store_sequence_start(self(), sequence, state)

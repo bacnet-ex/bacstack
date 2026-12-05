@@ -61,8 +61,8 @@ defmodule BACnet.Stack.TransportBehaviourTest do
     assert {:ok, {npci, <<0>>}} = TransportBehaviour.build_bacnet_packet(<<0>>, false, [])
     assert iodata(npci) == iodata(NPCI.encode(NPCI.new(expects_reply: true)))
 
-    assert {:ok, {npci, <<0x34, 1>>}} =
-             TransportBehaviour.build_bacnet_packet(<<0x34, 1>>, false, [])
+    assert {:ok, {npci, <<0x38, 1>>}} =
+             TransportBehaviour.build_bacnet_packet(<<0x38, 1>>, false, [])
 
     assert iodata(npci) == iodata(NPCI.encode(NPCI.new(expects_reply: true)))
 

@@ -235,6 +235,60 @@ defmodule BACnet.Stack.SegmentsStoreTest do
     assert_ack(@dest, 11, 1, 1, true)
   end
 
+  test "segment_and_report_start returns :started only once across rollover", %{
+    store: store,
+    transport: transport
+  } do
+    [first | remaining] = segments = rollover_pieces(:ack, 258, 127)
+    {before_rollover, [wrapped, last]} = Enum.split(remaining, 255)
+
+    assert :started =
+             SegmentsStore.segment_and_report_start(
+               store,
+               first,
+               FakeTransport,
+               transport,
+               @dest,
+               []
+             )
+
+    for segment <- before_rollover do
+      assert :incomplete =
+               SegmentsStore.segment_and_report_start(
+                 store,
+                 segment,
+                 FakeTransport,
+                 transport,
+                 @dest,
+                 []
+               )
+    end
+
+    assert %IncompleteAPDU{sequence_number: 0, more_follows: true} = wrapped
+
+    assert :incomplete =
+             SegmentsStore.segment_and_report_start(
+               store,
+               wrapped,
+               FakeTransport,
+               transport,
+               @dest,
+               []
+             )
+
+    assert {:ok, binary} =
+             SegmentsStore.segment_and_report_start(
+               store,
+               last,
+               FakeTransport,
+               transport,
+               @dest,
+               []
+             )
+
+    assert binary == joined(segments)
+  end
+
   for kind <- [:request, :ack],
       {segment_count, window} <- [{257, 1}, {520, 2}, {520, 7}, {520, 127}] do
     @tag sequence_rollover: true, capture_log: [level: :warning]
@@ -632,6 +686,46 @@ defmodule BACnet.Stack.SegmentsStoreTest do
     refute_received {:fake_transport_send, @dest, %APDU.Abort{}, _}
   end
 
+  test "terminal timeout sends the callback registered with the first segment", %{
+    transport: transport
+  } do
+    {:ok, store} = SegmentsStore.start_link(apdu_timeout: 60_000, apdu_retries: 2)
+    [first, second | _remaining_segments] = pieces(:ack, 27, 1, 160)
+    id = key(transport, 27, :requester)
+    callback_msg = make_ref()
+
+    assert :started =
+             SegmentsStore.segment_and_report_start(store, first, FakeTransport, transport, @dest,
+               callback_to: self(),
+               callback_msg: callback_msg
+             )
+
+    assert {%APDU.SegmentACK{sequence_number: 0}, []} = take_ack()
+
+    assert :incomplete =
+             SegmentsStore.segment_and_report_start(
+               store,
+               second,
+               FakeTransport,
+               transport,
+               @dest,
+               callback_to: self(),
+               callback_msg: :replacement
+             )
+
+    assert {%APDU.SegmentACK{sequence_number: 1}, []} = take_ack()
+
+    fire_timer(store, id)
+    refute_received {:timeout, _}
+
+    timer = :sys.get_state(store).sequences[id].timer
+    fire_timer(store, id)
+    assert_received {:timeout, ^callback_msg}
+    send(store, {:timeout, timer, id})
+    assert :ok = SegmentsStore.configure(store, [])
+    refute_received {:timeout, _}
+  end
+
   test "consecutive timeouts reach the retry limit", %{transport: transport} do
     {:ok, store} = SegmentsStore.start_link(apdu_timeout: 60_000, apdu_retries: 2)
     [first, second | _remaining_segments] = pieces(:request, 33, 4, 160)
@@ -831,7 +925,7 @@ defmodule BACnet.Stack.SegmentsStoreTest do
     [first | _remaining_segments] = pieces(:request, 38, 1, 80)
     id = key(transport, 38)
 
-    assert {:reply, :incomplete, state} =
+    assert {:reply, :started, state} =
              SegmentsStore.handle_call(
                {:segment, first, {FakeTransport, transport}, @dest, []},
                nil,

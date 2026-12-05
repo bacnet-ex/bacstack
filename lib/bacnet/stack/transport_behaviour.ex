@@ -400,8 +400,8 @@ defmodule BACnet.Stack.TransportBehaviour do
 
   # A segmented Complex-ACK also expects a reply (in the form of a Segment-ACK)
   defp apdu_expects_reply(
-         <<Constants.macro_by_name(:pdu_type, :complex_ack)::size(4), _filler::size(1),
-           1::size(1), _rest::bitstring>>
+         <<Constants.macro_by_name(:pdu_type, :complex_ack)::size(4), 1::size(1),
+           _rest::bitstring>>
        ),
        do: true
 
