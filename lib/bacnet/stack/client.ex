@@ -2253,10 +2253,15 @@ defmodule BACnet.Stack.Client do
       bin = EncoderProtocol.encode(apdu)
 
       max_npdu_len =
-        if function_exported?(trans_mod, :max_ext_npdu_length, 0) do
-          trans_mod.max_ext_npdu_length()
-        else
-          trans_mod.max_npdu_length()
+        cond do
+          function_exported?(trans_mod, :max_npdu_length, 2) ->
+            trans_mod.max_npdu_length(state.transport_pid, opts)
+
+          function_exported?(trans_mod, :max_ext_npdu_length, 0) ->
+            trans_mod.max_ext_npdu_length()
+
+          true ->
+            trans_mod.max_npdu_length()
         end
 
       {bin, max_npdu_len}

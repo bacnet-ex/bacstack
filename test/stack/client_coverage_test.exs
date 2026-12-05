@@ -25,6 +25,29 @@ defmodule BACnet.Stack.ClientCoverageTest do
 
   @dest :peer
 
+  defmodule DynamicNpduTransport do
+    @moduledoc false
+    @behaviour BACnet.Stack.TransportBehaviour
+
+    defdelegate bacnet_protocol(), to: FakeTransport
+    defdelegate max_apdu_length(), to: FakeTransport
+    defdelegate max_npdu_length(), to: FakeTransport
+    defdelegate max_ext_npdu_length(), to: FakeTransport
+    defdelegate open(callback, opts), to: FakeTransport
+    defdelegate close(transport), to: FakeTransport
+    defdelegate get_broadcast_address(transport), to: FakeTransport
+    defdelegate get_local_address(transport), to: FakeTransport
+    defdelegate destination_routed?(transport, destination), to: FakeTransport
+    defdelegate valid_destination?(destination), to: FakeTransport
+    defdelegate send(portal, destination, data, opts), to: FakeTransport
+
+    def get_portal(transport), do: GenServer.whereis(transport)
+
+    def max_npdu_length({:global, _name}, opts) do
+      if opts[:allow_extended_apdu], do: max_ext_npdu_length(), else: max_npdu_length()
+    end
+  end
+
   setup do
     {:ok, transport} = FakeTransport.start_link()
     {:ok, segmentator} = Segmentator.start_link(apdu_timeout: 60_000, apdu_retries: 0)
@@ -446,20 +469,43 @@ defmodule BACnet.Stack.ClientCoverageTest do
     assert %APDU.Abort{reason: :buffer_overflow} = abort
   end
 
-  test "limited transport uses max_npdu_length when extended length is not exported" do
-    {:ok, transport} = FakeTransport.start_link()
-    {:ok, segmentator} = Segmentator.start_link(apdu_timeout: 60_000)
-    {:ok, store} = SegmentsStore.start_link(apdu_timeout: 60_000)
+  test "uses the per-send NPDU limit before the static extended limit", %{opts: opts} do
+    transport_name = {:global, make_ref()}
+    {:ok, transport} = FakeTransport.start_link(name: transport_name)
 
     {:ok, client} =
-      Client.start_link(
-        transport: {Limited, transport},
-        segmentator: segmentator,
-        segments_store: store,
-        apdu_timeout: 60_000
-      )
+      Client.start_link(Keyword.put(opts, :transport, {DynamicNpduTransport, transport_name}))
 
-    assert :ok = Client.send(client, @dest, ApduFactory.who_is(), max_apdu_length: 400)
+    assert {DynamicNpduTransport, ^transport_name, ^transport} = Client.get_transport(client)
+
+    request = large_unconfirmed_request()
+
+    assert {:error, :apdu_too_long} = Client.send(client, @dest, request)
+    refute_received {:fake_transport_send, _, _, _}
+
+    assert :ok = Client.send(client, @dest, request, allow_extended_apdu: true)
+    assert_received {:fake_transport_send, @dest, data, send_opts}
+    assert data == EncoderProtocol.encode(request)
+    assert send_opts[:allow_extended_apdu]
+  end
+
+  test "falls back to the static extended or standard NPDU limit", %{
+    client: extended_client,
+    opts: opts,
+    transport: transport
+  } do
+    {:ok, limited_client} = Client.start_link(Keyword.put(opts, :transport, {Limited, transport}))
+    request = large_unconfirmed_request()
+
+    assert {:error, :apdu_too_long} = Client.send(limited_client, @dest, request)
+    refute_received {:fake_transport_send, _, _, _}
+
+    assert :ok = Client.send(extended_client, @dest, request)
+    assert_received {:fake_transport_send, @dest, data, _opts}
+    assert data == EncoderProtocol.encode(request)
+
+    assert :ok = Client.send(limited_client, @dest, ApduFactory.who_is())
+    assert_received {:fake_transport_send, @dest, _data, _opts}
   end
 
   test "timer address comes from destination and from npci", %{
@@ -1648,6 +1694,17 @@ defmodule BACnet.Stack.ClientCoverageTest do
       )
 
     request
+  end
+
+  defp large_unconfirmed_request() do
+    %APDU.UnconfirmedServiceRequest{
+      service: :unconfirmed_private_transfer,
+      parameters: [
+        tagged: {0, <<25>>, 1},
+        tagged: {1, <<8>>, 1},
+        constructed: {2, [octet_string: :binary.copy(<<1>>, 600)], 0}
+      ]
+    }
   end
 
   defp large_ack() do

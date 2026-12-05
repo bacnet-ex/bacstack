@@ -27,6 +27,15 @@ defmodule BACnet.Stack.TransportBehaviourTest do
   @moduletag :stack
   @moduletag :transport_behaviour
 
+  test "max_npdu_length/2 is optional and max_npdu_length/0 is required" do
+    callbacks = TransportBehaviour.behaviour_info(:callbacks)
+    optional_callbacks = TransportBehaviour.behaviour_info(:optional_callbacks)
+
+    assert {:max_npdu_length, 2} in optional_callbacks
+    assert {:max_npdu_length, 0} in callbacks
+    refute {:max_npdu_length, 0} in optional_callbacks
+  end
+
   test "child_spec starts the transport through open/2" do
     spec = TransportBehaviour.child_spec(FakeTransport, self(), id: :transport)
     assert spec.id == :transport

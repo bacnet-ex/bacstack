@@ -154,6 +154,23 @@ defmodule BACnet.Stack.TransportBehaviour do
   @callback max_ext_npdu_length() :: pos_integer()
 
   @doc """
+  Get the maximum NPDU length for this transport,
+  based on the given transport and options.
+
+  This function allows determining the actual NPDU length
+  based on the transport and the options,
+  thus giving more accurate NPDU room calculation.
+
+  The NPDU length contains the maximum transmittable size
+  of the NPDU, including the APDU, without violating
+  the maximum transmission unit of the underlying transport.
+
+  Any necessary transport header (i.e. BVLL, LLC) must have
+  been taken into account when calculating this number.
+  """
+  @callback max_npdu_length(transport :: transport(), opts :: Keyword.t()) :: pos_integer()
+
+  @doc """
   Get the broadcast address.
   """
   @callback get_broadcast_address(transport :: transport()) :: term()
@@ -220,7 +237,10 @@ defmodule BACnet.Stack.TransportBehaviour do
   @callback reply_postponed(portal :: portal(), destination :: term(), opts :: Keyword.t()) ::
               :ok | {:error, term()}
 
-  @optional_callbacks max_ext_apdu_length: 0, max_ext_npdu_length: 0, reply_postponed: 3
+  @optional_callbacks max_npdu_length: 2,
+                      max_ext_apdu_length: 0,
+                      max_ext_npdu_length: 0,
+                      reply_postponed: 3
 
   @doc """
   Produces a supervisor child spec based on the BACnet transport `open` callback, as such

@@ -19,13 +19,19 @@ defmodule BACnet.Stack.Transport.MstpTransportTest do
     assert MstpTransport.max_apdu_length() == 501
     assert MstpTransport.max_npdu_length() == 501
     assert MstpTransport.max_ext_apdu_length() == 1476
-    assert MstpTransport.max_ext_npdu_length() == 1476
+    assert MstpTransport.max_ext_npdu_length() == 1497
 
     assert MstpTransport.valid_destination?(0)
     assert MstpTransport.valid_destination?(255)
     refute MstpTransport.valid_destination?(-1)
     refute MstpTransport.valid_destination?(256)
     refute MstpTransport.valid_destination?(:peer)
+  end
+
+  test "max_npdu_length/2 returns the standard limit unless extended APDUs are allowed" do
+    assert MstpTransport.max_npdu_length(self(), []) == 501
+    assert MstpTransport.max_npdu_length(self(), allow_extended_apdu: false) == 501
+    assert MstpTransport.max_npdu_length(self(), allow_extended_apdu: true) == 1497
   end
 
   test "open rejects bad arguments" do
@@ -348,17 +354,6 @@ defmodule BACnet.Stack.Transport.MstpTransportTest do
 
     %{transport: transport} = start_master!([])
 
-    assert_raise ArgumentError, ~r/allow_extended_apdu/, fn ->
-      MstpTransport.send(transport, 1, <<16, 8>>, use_extended_apdu: true)
-    end
-
-    assert_raise ArgumentError, ~r/minimum/, fn ->
-      MstpTransport.send(transport, 1, <<16, 8>>,
-        allow_extended_apdu: true,
-        use_extended_apdu: true
-      )
-    end
-
     assert {:error, :apdu_too_long} =
              MstpTransport.send(transport, 1, :binary.copy(<<1>>, 600))
 
@@ -393,21 +388,19 @@ defmodule BACnet.Stack.Transport.MstpTransportTest do
     end
   end
 
-  test "raw and extended frames leave the wire when the token arrives" do
+  test "raw, standard, and extended frames leave the wire when the token arrives" do
     %{transport: transport, peer: peer} =
       start_master!(local_address: 4, max_info_frames: 3, log_communication: true)
 
     assert :ok = MstpTransport.send(transport, 7, <<9, 9, 9, 9>>, raw: true)
 
-    extended = :binary.copy(<<16, 8>>, 3)
+    extended = :binary.copy(<<16, 8>>, 250)
+
+    assert :ok = MstpTransport.send(transport, 7, extended, allow_extended_apdu: true)
 
     assert :ok =
-             MstpTransport.send(transport, 7, extended,
-               allow_extended_apdu: true,
-               use_extended_apdu: true
-             )
+             MstpTransport.send(transport, 7, <<16, 8>>, npci: nil, allow_extended_apdu: true)
 
-    assert :ok = MstpTransport.send(transport, 7, <<16, 8>>, npci: nil)
     write_frame!(peer, token_frame(4, 1))
 
     assert read_uart(peer, 4) == <<9, 9, 9, 9>>
@@ -415,6 +408,22 @@ defmodule BACnet.Stack.Transport.MstpTransportTest do
     assert :binary.at(ext, 2) == 33
     plain = await_uart(peer)
     assert :binary.at(plain, 2) == 6
+  end
+
+  test "send counts the NPCI and APDU against the standard and extended NPDU limits" do
+    %{transport: transport} = start_master!([])
+    standard_apdu = <<16, 8>> <> :binary.copy(<<1>>, 497)
+    extended_apdu = <<16, 8>> <> :binary.copy(<<1>>, 1493)
+    extended_opts = [allow_extended_apdu: true]
+
+    assert :ok = MstpTransport.send(transport, 7, standard_apdu)
+    assert {:error, :apdu_too_long} = MstpTransport.send(transport, 7, standard_apdu <> <<1>>)
+
+    assert {:error, :apdu_too_long} = MstpTransport.send(transport, 7, extended_apdu)
+    assert :ok = MstpTransport.send(transport, 7, extended_apdu, extended_opts)
+
+    assert {:error, :apdu_too_long} =
+             MstpTransport.send(transport, 7, extended_apdu <> <<1>>, extended_opts)
   end
 
   test "a confirmed send waits for a reply and then gives up" do
@@ -628,11 +637,8 @@ defmodule BACnet.Stack.Transport.MstpTransportTest do
     assert :binary.at(third, 3) == 8
     assert MstpTransport.get_state(transport) == :wait_for_reply
 
-    assert :ok =
-             MstpTransport.send(transport, 8, ApduFactory.read_property(),
-               allow_extended_apdu: true,
-               use_extended_apdu: true
-             )
+    extended_confirmed = confirmed <> :binary.copy(<<1>>, 500)
+    assert :ok = MstpTransport.send(transport, 8, extended_confirmed, allow_extended_apdu: true)
 
     send(transport, :timer_rcv_timeout)
     poll = await_uart(peer)

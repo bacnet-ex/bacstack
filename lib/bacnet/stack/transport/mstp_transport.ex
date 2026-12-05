@@ -126,6 +126,7 @@ if Code.ensure_loaded?(Circuits.UART) do
     # Max-APDU 1476 requires COBS Encoding (available since 135-2016)
     @max_apdu 501
     @max_apdu_extended 1476
+    @max_npdu_extended 1497
 
     @min_master_addr 0
     @max_master_addr 127
@@ -195,7 +196,7 @@ if Code.ensure_loaded?(Circuits.UART) do
     # Default: 20
     @param_t_usage_timeout 80
 
-    @param_n_min_cobs_length 5
+    # @param_n_min_cobs_length 5
 
     defmacrop log_debug_comm(state, message_or_fun) do
       quote bind_quoted: [message_or_fun: message_or_fun, state: state],
@@ -401,7 +402,6 @@ if Code.ensure_loaded?(Circuits.UART) do
     @type send_option ::
             {:allow_extended_apdu, boolean()}
             | {:raw, boolean()}
-            | {:use_extended_apdu, boolean()}
             | TransportBehaviour.transport_send_option()
 
     @typedoc """
@@ -494,7 +494,32 @@ if Code.ensure_loaded?(Circuits.UART) do
     been taken into account when calculating this number.
     """
     @spec max_ext_npdu_length() :: pos_integer()
-    def max_ext_npdu_length(), do: @max_apdu_extended
+    def max_ext_npdu_length(), do: @max_npdu_extended
+
+    @doc """
+    Get the maximum NPDU length for this transport,
+    based on the given transport and options.
+
+    This function allows determining the actual NPDU length
+    based on the transport and the options,
+    thus giving more accurate NPDU room calculation.
+
+    The NPDU length contains the maximum transmittable size
+    of the NPDU, including the APDU, without violating
+    the maximum transmission unit of the underlying transport.
+
+    Any necessary transport header (i.e. BVLL, LLC) must have
+    been taken into account when calculating this number.
+    """
+    @spec max_npdu_length(transport :: TransportBehaviour.transport(), opts :: Keyword.t()) ::
+            pos_integer()
+    def max_npdu_length(_transport, opts) when is_list(opts) do
+      if opts[:allow_extended_apdu] do
+        @max_npdu_extended
+      else
+        @max_apdu
+      end
+    end
 
     @doc """
     Opens/starts the Transport module. A process is started, that is linked to the caller process.
@@ -733,8 +758,6 @@ if Code.ensure_loaded?(Circuits.UART) do
     In addition, the following options are available:
     - `allow_extended_apdu: boolean()` - Optional. Allow to send APDUs up to 1476 bytes,
       instead of 501 bytes. Extended APDUs require support of ASHRAE 135-2016 and newer.
-    - `use_extended_apdu: boolean()` - Optional. Uses the extended APDU frame type to
-      send the APDU (APDU length must be min. 5 bytes) - `allow_extended_apdu` must be `true`.
     - `raw: boolean()` - Optional. Sends raw data to the transport layer.
       The data MUST be BACnet MS/TP conform data.
     """
@@ -801,31 +824,13 @@ if Code.ensure_loaded?(Circuits.UART) do
       with {:ok, {npci, bin_data}} <- build_result,
            bin_len = IO.iodata_length([npci, bin_data]),
            # With COBS-Encoding we can go higher (opt-in behaviour)
-           max_apdu_len = if(opts[:allow_extended_apdu], do: @max_apdu_extended, else: @max_apdu),
+           max_npdu_len = if(opts[:allow_extended_apdu], do: @max_npdu_extended, else: @max_apdu),
            :ok <-
-             (if bin_len > max_apdu_len do
+             (if bin_len > max_npdu_len do
                 {:error, :apdu_too_long}
               else
                 :ok
               end) do
-        # Forces the use of extended APDUs (does not prevent it if allowed)
-        use_extended =
-          cond do
-            !opts[:use_extended_apdu] ->
-              false
-
-            max_apdu_len != @max_apdu_extended ->
-              raise ArgumentError,
-                    "Extended APDUs can only be sent if the option allow_extended_apdu is also set"
-
-            bin_len < @param_n_min_cobs_length ->
-              raise ArgumentError,
-                    "Extended APDUs can only be sent with data length minimum #{@param_n_min_cobs_length}"
-
-            true ->
-              true
-          end
-
         send_and_wait =
           case Keyword.get(opts, :raw) do
             true ->
@@ -856,8 +861,7 @@ if Code.ensure_loaded?(Circuits.UART) do
 
         GenServer.call(
           portal,
-          {:send, destination, send_and_wait, [npci, bin_data],
-           if(use_extended and bin_len <= @max_apdu, do: 1000, else: bin_len), invoke_id},
+          {:send, destination, send_and_wait, [npci, bin_data], bin_len, invoke_id},
           @call_timeout
         )
       end
