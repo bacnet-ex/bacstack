@@ -344,6 +344,21 @@ defmodule BACnet.Test.Protocol.Services.WritePropertyTest do
              WriteProperty.to_apdu(%{@write_property | property_identifier: :optional}, [])
   end
 
+  test "encoding WriteProperty rejects the numeric ALL property identifier" do
+    assert {:error, :invalid_property_identifier} =
+             WriteProperty.to_apdu(%{@write_property | property_identifier: 8}, [])
+  end
+
+  test "encoding WriteProperty rejects the numeric REQUIRED property identifier" do
+    assert {:error, :invalid_property_identifier} =
+             WriteProperty.to_apdu(%{@write_property | property_identifier: 105}, [])
+  end
+
+  test "encoding WriteProperty rejects the numeric OPTIONAL property identifier" do
+    assert {:error, :invalid_property_identifier} =
+             WriteProperty.to_apdu(%{@write_property | property_identifier: 80}, [])
+  end
+
   test "encoding WriteProperty with property array index" do
     assert {:ok,
             %ConfirmedServiceRequest{

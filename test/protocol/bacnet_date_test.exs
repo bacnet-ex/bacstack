@@ -178,11 +178,20 @@ defmodule BACnet.Protocol.BACnetDateTest do
   end
 
   test "to date even day" do
-    dt = Date.utc_today()
+    dt = ~D[2026-01-02]
     bdt = BACnetDate.from_date(dt)
 
-    assert {:ok, if(rem(dt.day, 2) == 0, do: dt, else: Date.add(dt, -1))} ==
-             BACnetDate.to_date(%{bdt | day: :even, weekday: :unspecified})
+    assert {:ok, ^dt} = BACnetDate.to_date(%{bdt | day: :even, weekday: :unspecified}, dt)
+  end
+
+  test "to date rejects an even day on the first of the resolved month" do
+    ref_date = ~D[2026-01-01]
+    pattern = %BACnetDate{year: 2026, month: 1, day: :even, weekday: :unspecified}
+
+    assert {:error, :invalid_date} = BACnetDate.to_date(pattern, ref_date)
+
+    assert {:error, :invalid_date} =
+             BACnetDate.to_date(%{pattern | year: :unspecified, month: :even}, ref_date)
   end
 
   test "to date even day - fixed date" do
@@ -392,12 +401,13 @@ defmodule BACnet.Protocol.BACnetDateTest do
     assert ^dt = BACnetDate.to_date!(%{bdt | day: :unspecified})
   end
 
-  test "to date! even day" do
-    dt = Date.utc_today()
-    bdt = BACnetDate.from_date(dt)
+  test "to date! raises for an even day on the first of the month" do
+    ref_date = ~D[2026-12-01]
+    pattern = %BACnetDate{year: 2026, month: 12, day: :even, weekday: :unspecified}
 
-    assert if(rem(dt.day, 2) == 0, do: dt, else: Date.add(dt, -1)) ==
-             BACnetDate.to_date!(%{bdt | day: :even, weekday: :unspecified})
+    assert_raise RuntimeError, "Can not convert BACnetDate to Date, reason: :invalid_date", fn ->
+      BACnetDate.to_date!(pattern, ref_date)
+    end
   end
 
   test "to date! even day - fixed date" do
@@ -536,5 +546,14 @@ defmodule BACnet.Protocol.BACnetDateTest do
              })
 
     assert false == BACnetDate.valid?(%BACnetDate{year: 2026, month: 12, day: 6, weekday: 1})
+    refute BACnetDate.valid?(%BACnetDate{year: 2026, month: 2, day: 29, weekday: :unspecified})
+  end
+
+  test "recurring dates with a weekday are valid independently of today's date" do
+    pattern = %BACnetDate{year: :unspecified, month: :unspecified, day: :unspecified, weekday: 1}
+
+    assert BACnetDate.valid?(pattern)
+    assert BACnetDate.valid?(%{pattern | weekday: 7})
+    assert BACnetDate.valid?(%{pattern | month: 12, day: 25, weekday: 4})
   end
 end

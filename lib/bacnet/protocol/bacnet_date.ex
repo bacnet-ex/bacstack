@@ -224,7 +224,10 @@ defmodule BACnet.Protocol.BACnetDate do
   Converts the BACnet Date to a `Date`.
 
   If any of the fields are unspecified, the reference date (current UTC value) is used.
-  In case of even or odd, either the current or the previous value of the reference date is used.
+  An even or odd month uses the reference month or the preceding month. With
+  an unspecified weekday, an even or odd day uses the resolved day or the
+  preceding day within that month. If the resolved day is 1 and an even day
+  is required, it returns `{:error, :invalid_date}`.
 
   If `month` is set to `even` and year is not `unspecified` and the reference date contains
   month 1 (january), then this function will return `{:error, :invalid_year_even_month_combination}`,
@@ -291,11 +294,11 @@ defmodule BACnet.Protocol.BACnetDate do
   end
 
   @doc """
-  Validates whether the given BACnet date is in form valid.
+  Validates the field values of a BACnet date.
 
-  It checks the field values and compares the weekday with the resolved date.
-  For even/odd patterns with a specified weekday, it checks the field values
-  independently of the current date.
+  A numeric year, month, and day must form a valid calendar date. A specified
+  weekday must agree with that date. For date patterns, only the field values
+  are checked.
   """
   @spec valid?(t()) :: boolean()
   def valid?(
@@ -365,6 +368,8 @@ defmodule BACnet.Protocol.BACnetDate do
     end
   end
 
+  defp resolve_day(%__MODULE__{day: :even}, %Date{day: 1}), do: {:error, :invalid_date}
+
   defp resolve_day(%__MODULE__{day: day}, %Date{} = edate) when day in [:even, :odd] do
     if day_matches?(day, edate.day, Date.days_in_month(edate)) do
       {:ok, edate}
@@ -386,14 +391,13 @@ defmodule BACnet.Protocol.BACnetDate do
   defp day_matches?(expected, day, _last_day), do: expected == day
 
   @spec valid_date?(t()) :: boolean()
-  defp valid_date?(%__MODULE__{} = date) when parity_with_weekday?(date), do: true
-
-  defp valid_date?(%__MODULE__{} = date) do
-    result =
-      with {:ok, dt} <- to_date(date) do
-        date.weekday == :unspecified or Date.day_of_week(dt) == date.weekday
-      end
-
-    result == true
+  defp valid_date?(%__MODULE__{year: year, month: month, day: day, weekday: weekday})
+       when is_integer(year) and is_integer(month) and is_integer(day) do
+    case Date.new(year, month, day) do
+      {:ok, date} -> weekday == :unspecified or Date.day_of_week(date) == weekday
+      {:error, :invalid_date} -> false
+    end
   end
+
+  defp valid_date?(%__MODULE__{}), do: true
 end

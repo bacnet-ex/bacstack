@@ -148,6 +148,30 @@ defmodule BACnet.Protocol.DateRangeTest do
              })
   end
 
+  test "get date range (elixir) rejects open endpoints" do
+    start = BACnetDate.from_date(~D[2025-06-01])
+    finish = BACnetDate.from_date(~D[2030-05-01])
+
+    open = %BACnetDate{
+      year: :unspecified,
+      month: :unspecified,
+      day: :unspecified,
+      weekday: :unspecified
+    }
+
+    open_start = %DateRange{start_date: open, end_date: finish}
+    open_end = %DateRange{start_date: start, end_date: open}
+    always = %DateRange{start_date: open, end_date: open}
+
+    assert DateRange.valid?(open_start)
+    assert DateRange.valid?(open_end)
+    assert DateRange.valid?(always)
+
+    assert {:error, :invalid_date_range} = DateRange.get_date_range(open_start)
+    assert {:error, :invalid_date_range} = DateRange.get_date_range(open_end)
+    assert {:error, :invalid_date_range} = DateRange.get_date_range(always)
+  end
+
   test "get date range (elixir) fails due to odd date" do
     assert {:error, :invalid_date_range} =
              DateRange.get_date_range(%DateRange{

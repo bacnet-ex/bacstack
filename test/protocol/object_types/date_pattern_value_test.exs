@@ -91,6 +91,7 @@ defmodule BACnet.Test.Protocol.ObjectTypes.DatePatternValueTest do
           @earlier,
           @later,
           @unspecified,
+          %{@unspecified | weekday: 1},
           %{@unspecified | month: :odd, day: :even},
           %{@unspecified | day: :odd, weekday: 1}
         ] do

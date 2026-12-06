@@ -49,6 +49,17 @@ defmodule BACnet.Protocol.CalendarEntryMatchingTest do
     end
   end
 
+  test "weekday-only and annual weekday patterns match the supplied date" do
+    mondays = entry(:date, %{@any | weekday: 1})
+    christmas_thursdays = entry(:date, %{@any | month: 12, day: 25, weekday: 4})
+
+    assert CalendarEntry.matches_date?(mondays, ~D[2026-12-07])
+    refute CalendarEntry.matches_date?(mondays, ~D[2026-12-08])
+    assert CalendarEntry.matches_date?(christmas_thursdays, ~D[2025-12-25])
+    refute CalendarEntry.matches_date?(christmas_thursdays, ~D[2026-12-25])
+    refute CalendarEntry.matches_date?(christmas_thursdays, ~D[2025-12-18])
+  end
+
   test "impossible patterns do not clamp into a match" do
     pattern = %{@any | month: 2, day: 30}
     assert CalendarEntry.valid_for_matching?(entry(:date, pattern))

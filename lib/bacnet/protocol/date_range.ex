@@ -61,11 +61,14 @@ defmodule BACnet.Protocol.DateRange do
   defstruct @fields
 
   @doc """
-  Get a `Date.Range` struct for this date range. Only specific dates are allowed.
+  Get a `Date.Range` struct for this date range. Only specific dates are allowed 
+  (while weekday can be unspecified).
+  Any unspecific date will be rejected with `{:error, :invalid_date_range}`.
   """
   @spec get_date_range(t()) :: {:ok, Date.Range.t()} | {:error, term()}
   def get_date_range(%__MODULE__{} = date_range) do
-    if valid?(date_range) do
+    if valid?(date_range) and date_any_unspecified?(date_range.start_date) == {false, false} and
+         date_any_unspecified?(date_range.end_date) == {false, false} do
       with {:ok, start_date} <- BACnetDate.to_date(date_range.start_date),
            {:ok, end_date} <- BACnetDate.to_date(date_range.end_date) do
         {:ok, Date.range(start_date, end_date)}

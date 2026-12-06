@@ -81,6 +81,12 @@ defmodule BACnet.Protocol.Services.WriteProperty do
                   :write_property
                 )
 
+  @disallowed_properties [:all, :required, :optional]
+  @disallowed_property_ids Enum.map(
+                             @disallowed_properties,
+                             &Constants.by_name!(:property_identifier, &1)
+                           )
+
   @doc """
   Get the service name atom.
   """
@@ -112,13 +118,13 @@ defmodule BACnet.Protocol.Services.WriteProperty do
            ),
          {:ok, property, rest} <-
            pattern_extract_tags(rest, {:tagged, {1, _t, _l}}, :enumerated, false),
-         prop_identifier = Constants.by_value(:property_identifier, property, property),
          :ok <-
-           (if prop_identifier in [:all, :required, :optional] do
+           (if property in @disallowed_property_ids do
               {:error, :invalid_property_identifier}
             else
               :ok
             end),
+         prop_identifier = Constants.by_value(:property_identifier, property, property),
          {:ok, array_index, rest} <-
            pattern_extract_tags(rest, {:tagged, {2, _t, _l}}, :unsigned_integer, true),
          {:ok, {:constructed, {3, value, _l}}, rest} <-
@@ -162,7 +168,8 @@ defmodule BACnet.Protocol.Services.WriteProperty do
           | {:error, term()}
   def to_apdu(%__MODULE__{} = service, request_data) do
     with :ok <-
-           (if service.property_identifier in [:all, :required, :optional] do
+           (if service.property_identifier in @disallowed_properties or
+                 service.property_identifier in @disallowed_property_ids do
               {:error, :invalid_property_identifier}
             else
               :ok
