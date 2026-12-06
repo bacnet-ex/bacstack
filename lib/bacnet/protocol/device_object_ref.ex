@@ -58,10 +58,15 @@ defmodule BACnet.Protocol.DeviceObjectRef do
           {:ok, ApplicationTags.encoding_list()} | {:error, term()}
   def encode(%__MODULE__{} = ref, opts \\ []) do
     with {:ok, devident, _header} <-
-           (if ref.device_identifier do
-              ApplicationTags.encode_value({:object_identifier, ref.device_identifier}, opts)
-            else
-              {:ok, nil, nil}
+           (case ref.device_identifier do
+              nil ->
+                {:ok, nil, nil}
+
+              %ObjectIdentifier{type: type} when type != :device ->
+                {:error, :invalid_device_identifier}
+
+              identifier ->
+                ApplicationTags.encode_value({:object_identifier, identifier}, opts)
             end),
          {:ok, objident, _header} <-
            ApplicationTags.encode_value({:object_identifier, ref.object_identifier}, opts) do
@@ -84,6 +89,13 @@ defmodule BACnet.Protocol.DeviceObjectRef do
   def parse(tags) when is_list(tags) do
     with {:ok, device_identifier, ref} <-
            pattern_extract_tags(tags, {:tagged, {0, _t, _l}}, :object_identifier, true),
+         :ok <-
+           if(
+             is_nil(device_identifier) or
+               match?(%ObjectIdentifier{type: :device}, device_identifier),
+             do: :ok,
+             else: {:error, :invalid_device_identifier}
+           ),
          {:ok, object_identifier, rest} <-
            pattern_extract_tags(ref, {:tagged, {1, _t, _l}}, :object_identifier, false) do
       objref = %__MODULE__{

@@ -4,8 +4,8 @@ defmodule BACnet.Protocol.TimeValue do
   entries. It says: "at (or after) this time, the scheduled property should
   take on this value".
 
-  The `value` is stored as a raw `ApplicationTags.Encoding` so it can carry
-  any datatype the target property accepts (real, enumerated, boolean, etc.).
+  The time must be fully specified. The `value` is stored as a primitive
+  `ApplicationTags.Encoding` (real, enumerated, boolean, etc.).
 
   ### BACnet Specification References
   - **ASN.1** (Clause 21): `BACnetTimeValue ::= SEQUENCE { time Time, value ABSTRACT-SYNTAX.&Type }`
@@ -29,14 +29,15 @@ defmodule BACnet.Protocol.TimeValue do
   # TODO: Throw argument error in encode if not valid
 
   alias BACnet.Protocol.ApplicationTags
+  alias BACnet.Protocol.ApplicationTags.Encoding
   alias BACnet.Protocol.BACnetTime
 
   @typedoc """
-  (time, value) pair for schedules. `value` is generic ApplicationTags encoding.
+  (time, value) pair for schedules with a specific time and a primitive application value.
   """
   @type t :: %__MODULE__{
           time: BACnetTime.t(),
-          value: ApplicationTags.Encoding.t()
+          value: Encoding.t()
         }
 
   @fields [
@@ -52,7 +53,9 @@ defmodule BACnet.Protocol.TimeValue do
   @spec encode(t(), Keyword.t()) ::
           {:ok, ApplicationTags.encoding_list()} | {:error, term()}
   def encode(%__MODULE__{} = time_value, _opts \\ []) do
-    with {:ok, value} <- ApplicationTags.Encoding.to_encoding(time_value.value) do
+    with :ok <- validate_time(time_value.time),
+         :ok <- validate_value(time_value.value),
+         {:ok, value} <- Encoding.to_encoding(time_value.value) do
       params = [
         {:time, time_value.time},
         value
@@ -75,7 +78,9 @@ defmodule BACnet.Protocol.TimeValue do
         value
         | rest
       ] ->
-        with {:ok, value} <- ApplicationTags.Encoding.create(value) do
+        with :ok <- validate_time(time),
+             {:ok, value} <- Encoding.create(value),
+             :ok <- validate_value(value) do
           tv = %__MODULE__{
             time: time,
             value: value
@@ -90,19 +95,23 @@ defmodule BACnet.Protocol.TimeValue do
   end
 
   @doc """
-  Validates whether the given time value is in form valid.
-
-  It only validates the struct is valid as per type specification.
+  Checks whether the time is valid and specific and the value has a primitive application encoding.
   """
   @spec valid?(t()) :: boolean()
-  def valid?(
-        %__MODULE__{
-          time: %BACnetTime{} = time,
-          value: %ApplicationTags.Encoding{encoding: :primitive}
-        } = _t
-      ) do
-    BACnetTime.valid?(time)
+  def valid?(%__MODULE__{time: time, value: value}) do
+    validate_time(time) == :ok and validate_value(value) == :ok
   end
 
-  def valid?(%__MODULE__{} = _t), do: false
+  @spec validate_time(term()) :: :ok | {:error, :invalid_time}
+  defp validate_time(%BACnetTime{} = time) do
+    if BACnetTime.valid?(time) and BACnetTime.specific?(time),
+      do: :ok,
+      else: {:error, :invalid_time}
+  end
+
+  defp validate_time(_time), do: {:error, :invalid_time}
+
+  @spec validate_value(term()) :: :ok | {:error, :invalid_value}
+  defp validate_value(%Encoding{encoding: :primitive}), do: :ok
+  defp validate_value(_value), do: {:error, :invalid_value}
 end

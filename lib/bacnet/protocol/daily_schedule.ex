@@ -13,8 +13,7 @@ defmodule BACnet.Protocol.DailySchedule do
   - **Schedule object** (12.24): `weekly_schedule` is a `BACnetARRAY[7]` of
     `BACnet.Protocol.DailySchedule` - `exception_schedule` is a list of `BACnet.Protocol.SpecialEvent` each
     containing a `BACnet.Protocol.DailySchedule` (in the `list` field).
-  - Time values may be unspecified patterns in some contexts, but for normal
-    schedule operation concrete times are expected.
+  - Each time value must contain a specific time.
 
   ### Examples (Doc Test)
 
@@ -91,7 +90,7 @@ defmodule BACnet.Protocol.DailySchedule do
   def parse(tags) when is_list(tags) do
     case tags do
       [{:constructed, {0, tags, _len}} | rest] ->
-        case Enum.reduce_while(1..100_000//1, {:ok, {[], tags}}, fn
+        case Enum.reduce_while(1..100_000//1, {:ok, {[], List.wrap(tags)}}, fn
                _ind, {:ok, {acc, []}} ->
                  {:halt, {:ok, acc}}
 

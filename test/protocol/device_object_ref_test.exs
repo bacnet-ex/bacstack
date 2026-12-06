@@ -67,6 +67,22 @@ defmodule BACnet.Protocol.DeviceObjectRefTest do
              })
   end
 
+  test "decode ref rejects a non-device object in the device identifier" do
+    assert {:error, :invalid_device_identifier} =
+             DeviceObjectRef.parse(
+               tagged: {0, <<0, 0, 0, 21>>, 4},
+               tagged: {1, <<0, 0, 0, 24>>, 4}
+             )
+  end
+
+  test "encode ref rejects a non-device object in the device identifier" do
+    assert {:error, :invalid_device_identifier} =
+             DeviceObjectRef.encode(%DeviceObjectRef{
+               object_identifier: %ObjectIdentifier{type: :analog_input, instance: 24},
+               device_identifier: %ObjectIdentifier{type: :analog_input, instance: 21}
+             })
+  end
+
   test "valid ref" do
     assert true ==
              DeviceObjectRef.valid?(%DeviceObjectRef{

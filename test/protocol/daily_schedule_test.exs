@@ -1,4 +1,5 @@
 defmodule BACnet.Protocol.DailyScheduleTest do
+  alias BACnet.Protocol.ApplicationTags
   alias BACnet.Protocol.ApplicationTags.Encoding
   alias BACnet.Protocol.BACnetTime
   alias BACnet.Protocol.DailySchedule
@@ -114,6 +115,11 @@ defmodule BACnet.Protocol.DailyScheduleTest do
 
   test "decode invalid daily schedule in time value" do
     assert {:error, :invalid_tags} = DailySchedule.parse(constructed: {0, [enumerated: 1], 0})
+  end
+
+  test "decode daily schedule with a time tag and no value tag" do
+    assert {:ok, tag, <<>>} = ApplicationTags.decode(<<0x0E, 0xB4, 8, 0, 0, 0, 0x0F>>)
+    assert {:error, :invalid_tags} = DailySchedule.parse([tag])
   end
 
   test "encode daily schedule" do
@@ -278,6 +284,17 @@ defmodule BACnet.Protocol.DailyScheduleTest do
                  }
                ]
              })
+  end
+
+  test "daily schedule rejects an unspecified time component" do
+    refute DailySchedule.valid?(%DailySchedule{
+             schedule: [
+               %TimeValue{
+                 time: %BACnetTime{hour: 8, minute: 0, second: :unspecified, hundredth: 0},
+                 value: Encoding.create!({:enumerated, 1})
+               }
+             ]
+           })
   end
 
   test "invalid daily schedule" do

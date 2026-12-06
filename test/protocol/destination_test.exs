@@ -144,6 +144,36 @@ defmodule BACnet.Protocol.DestinationTest do
              )
   end
 
+  test "decode destination rejects a valid-days bitstring with the wrong length" do
+    time = %BACnetTime{hour: 0, minute: 0, second: 0, hundredth: 0}
+
+    assert {:error, :invalid_tags} =
+             Destination.parse(
+               bitstring: {true, true, true, true, true, true},
+               time: time,
+               time: time,
+               tagged: {0, <<2, 0, 0, 100>>, 4},
+               unsigned_integer: 1,
+               boolean: true,
+               bitstring: {true, true, true}
+             )
+  end
+
+  test "decode destination rejects a transitions bitstring with the wrong length" do
+    time = %BACnetTime{hour: 0, minute: 0, second: 0, hundredth: 0}
+
+    assert {:error, :invalid_tags} =
+             Destination.parse(
+               bitstring: {true, true, true, true, true, true, true},
+               time: time,
+               time: time,
+               tagged: {0, <<2, 0, 0, 100>>, 4},
+               unsigned_integer: 1,
+               boolean: true,
+               bitstring: {true, true, true, true}
+             )
+  end
+
   test "encode destination" do
     assert {:ok,
             [

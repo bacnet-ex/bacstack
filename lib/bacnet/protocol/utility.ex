@@ -4,6 +4,36 @@ defmodule BACnet.Protocol.Utility do
   """
 
   alias BACnet.Protocol.ApplicationTags
+  alias BACnet.Protocol.Constants
+
+  require Constants
+
+  @property_selectors [
+    Constants.macro_by_name(:property_identifier, :all),
+    Constants.macro_by_name(:property_identifier, :required),
+    Constants.macro_by_name(:property_identifier, :optional)
+  ]
+
+  @doc """
+  Checks whether an identifier names a specific property for use in a reference.
+
+  Clause 23 permits property identifiers through 2^32 - 1.
+  Clause 12.1.6 excludes the special selectors ALL, REQUIRED, and OPTIONAL.
+  """
+  @spec valid_property_reference_identifier?(atom() | non_neg_integer()) :: boolean()
+  def valid_property_reference_identifier?(identifier)
+
+  def valid_property_reference_identifier?(identifier) when is_atom(identifier) do
+    case Constants.by_name(:property_identifier, identifier) do
+      {:ok, id} -> valid_property_reference_identifier?(id)
+      :error -> false
+    end
+  end
+
+  def valid_property_reference_identifier?(identifier) do
+    is_integer(identifier) and ApplicationTags.valid_uint?(identifier, 32) and
+      identifier not in @property_selectors
+  end
 
   @doc """
   Helper function to extract and unfold the tag from a linked list of BACnet application tags.

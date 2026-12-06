@@ -305,10 +305,9 @@ defmodule BACnet.Protocol.ValueSourceTest do
       end
     end
 
-    test "leaves semantic validation of a parsed device identifier to valid?/1" do
+    test "rejects a non-device object in the device identifier" do
       tags = [tagged: {0, <<0, 0, 0, 21>>, 4}] ++ @local_tags
-      assert {:ok, {source, []}} = ValueSource.parse(constructed: {1, tags, 0})
-      refute ValueSource.valid?(source)
+      assert {:error, :invalid_device_identifier} = ValueSource.parse(constructed: {1, tags, 0})
     end
 
     test "consumes only the first source in a sequence" do

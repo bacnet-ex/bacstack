@@ -30,16 +30,16 @@ defmodule BACnet.Protocol.ObjectPropertyRef do
   alias BACnet.Protocol.ApplicationTags
   alias BACnet.Protocol.Constants
   alias BACnet.Protocol.ObjectIdentifier
+  alias BACnet.Protocol.Utility
 
-  import BACnet.Protocol.Utility, only: [pattern_extract_tags: 4]
-  require Constants
+  import Utility, only: [pattern_extract_tags: 4]
 
   @typedoc """
   References a specific property, optionally an array element, of an object.
   """
   @type t :: %__MODULE__{
           object_identifier: ObjectIdentifier.t(),
-          property_identifier: Constants.property_identifier() | non_neg_integer(),
+          property_identifier: Constants.property_identifier() | ApplicationTags.unsigned32(),
           property_array_index: non_neg_integer() | nil
         }
 
@@ -59,11 +59,17 @@ defmodule BACnet.Protocol.ObjectPropertyRef do
   def encode(%__MODULE__{} = ref, opts \\ []) do
     with {:ok, objident, _header} <-
            ApplicationTags.encode_value({:object_identifier, ref.object_identifier}, opts),
-         {:ok, propident, _header} <-
-           ApplicationTags.encode_value(
-             {:enumerated, Constants.by_name_atom(:property_identifier, ref.property_identifier)},
-             opts
+         property_identifier =
+           Constants.by_name_atom(:property_identifier, ref.property_identifier),
+         :ok <-
+           if(
+             is_integer(property_identifier) and property_identifier >= 0 and
+               not Utility.valid_property_reference_identifier?(property_identifier),
+             do: {:error, :invalid_property_identifier},
+             else: :ok
            ),
+         {:ok, propident, _header} <-
+           ApplicationTags.encode_value({:enumerated, property_identifier}, opts),
          {:ok, propindex, _header} <-
            (if ref.property_array_index do
               ApplicationTags.encode_value({:unsigned_integer, ref.property_array_index}, opts)
@@ -92,6 +98,13 @@ defmodule BACnet.Protocol.ObjectPropertyRef do
            pattern_extract_tags(tags, {:tagged, {0, _t, _l}}, :object_identifier, false),
          {:ok, property_identifier, ref} <-
            pattern_extract_tags(ref, {:tagged, {1, _t, _l}}, :enumerated, false),
+         :ok <-
+           if(
+             is_integer(property_identifier) and
+               Utility.valid_property_reference_identifier?(property_identifier),
+             do: :ok,
+             else: {:error, :invalid_property_identifier}
+           ),
          {:ok, prop_array_index, rest} <-
            pattern_extract_tags(ref, {:tagged, {2, _t, _l}}, :unsigned_integer, true) do
       objref = %__MODULE__{
@@ -122,9 +135,7 @@ defmodule BACnet.Protocol.ObjectPropertyRef do
         } = _t
       ) do
     ObjectIdentifier.valid?(obj_ref) and
-      (Constants.has_by_name(:property_identifier, prop_identifier) or
-         (is_integer(prop_identifier) and prop_identifier >= 0 and
-            prop_identifier <= Constants.macro_by_name(:asn1, :max_instance_and_property_id))) and
+      Utility.valid_property_reference_identifier?(prop_identifier) and
       (is_nil(array_index) or (is_integer(array_index) and array_index >= 0))
   end
 

@@ -272,34 +272,45 @@ defmodule BACnet.Test.Protocol.ObjectTypes.ScheduleTest do
   end
 
   test "duplicate and wildcard times are rejected without invoking host operations" do
-    for entries <- [
-          [tv(8, 0, enc(:real, 1.0)), tv(8, 0, enc(:real, 2.0))],
-          [
-            %TimeValue{
-              time: %BACnetTime{hour: 8, minute: :unspecified, second: 0, hundredth: 0},
-              value: enc(:real, 1.0)
-            }
-          ]
-        ] do
-      original = schedule()
-      {:ok, candidate} = Schedule.update_property(original, :weekly_schedule, week(entries))
-
-      context = %{
-        context()
-        | trigger: {:property_write, :weekly_schedule, nil, nil},
-          lookup_object: fn _reference -> flunk("preparation must not look up objects") end,
-          read_property: fn _reference -> flunk("preparation must not read") end,
-          write_property: fn _reference, _value, _priority ->
-            flunk("preparation must not write")
-          end
-      }
-
-      assert {:error, _reason} = Lifecycle.prepare_write(original, candidate, context)
-    end
-
     original = schedule()
 
-    {:ok, duplicate} =
+    write_context = %{
+      context()
+      | trigger: {:property_write, :weekly_schedule, nil, nil},
+        lookup_object: fn _reference -> flunk("preparation must not look up objects") end,
+        read_property: fn _reference -> flunk("preparation must not read") end,
+        write_property: fn _reference, _value, _priority ->
+          flunk("preparation must not write")
+        end
+    }
+
+    duplicate_times = week([tv(8, 0, enc(:real, 1.0)), tv(8, 0, enc(:real, 2.0))])
+
+    {:ok, duplicate_weekly} =
+      Schedule.update_property(original, :weekly_schedule, duplicate_times)
+
+    assert {:error, {:duplicate_entry, :weekly_schedule}} =
+             Lifecycle.prepare_write(original, duplicate_weekly, write_context)
+
+    wildcard_times =
+      week([
+        %TimeValue{
+          time: %BACnetTime{hour: 8, minute: :unspecified, second: 0, hundredth: 0},
+          value: enc(:real, 1.0)
+        }
+      ])
+
+    assert {:error, {:invalid_property_type, :weekly_schedule}} =
+             Schedule.update_property(original, :weekly_schedule, wildcard_times)
+
+    assert {:error, {:invalid_configuration, :weekly_schedule}} =
+             Lifecycle.prepare_write(
+               original,
+               %{original | weekly_schedule: wildcard_times},
+               write_context
+             )
+
+    {:ok, duplicate_exception} =
       Schedule.add_property(
         original,
         :exception_schedule,
@@ -309,8 +320,8 @@ defmodule BACnet.Test.Protocol.ObjectTypes.ScheduleTest do
       )
 
     assert {:error, {:duplicate_entry, :exception_schedule}} =
-             Lifecycle.prepare_write(original, duplicate, %{
-               context()
+             Lifecycle.prepare_write(original, duplicate_exception, %{
+               write_context
                | trigger: {:property_write, :exception_schedule, nil, nil}
              })
   end

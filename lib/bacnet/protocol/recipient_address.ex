@@ -30,7 +30,7 @@ defmodule BACnet.Protocol.RecipientAddress do
   number and a data-link layer address (or the special `:broadcast` value).
   """
   @type t :: %__MODULE__{
-          network: non_neg_integer(),
+          network: BACnet.Protocol.ApplicationTags.unsigned16(),
           address: binary() | :broadcast
         }
 

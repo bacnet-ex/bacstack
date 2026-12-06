@@ -32,6 +32,7 @@ defmodule BACnet.Test.Support.Protocol.ObjectsUtilityTestHelper do
   alias BACnet.Protocol.ReadAccessResult.ReadResult
   alias BACnet.Protocol.Recipient
   alias BACnet.Protocol.SetpointReference
+  alias BACnet.Protocol.SpecialEvent
   alias BACnet.Protocol.StatusFlags
   alias BACnet.Protocol.VmacEntry
 
@@ -1721,7 +1722,7 @@ defmodule BACnet.Test.Support.Protocol.ObjectsUtilityTestHelper do
   end
 
   defp amend_struct_spec_for_cause(
-         %ReadResult{property_identifier: id} = struct,
+         %{property_identifier: id} = struct,
          cause
        )
        when id in [:all, :required, :optional] do
@@ -1751,6 +1752,15 @@ defmodule BACnet.Test.Support.Protocol.ObjectsUtilityTestHelper do
   # Make sure Recipient struct with type device have object identifier type device
   defp amend_struct_spec_for_cause(%Recipient{type: :device, device: device} = struct, _cause) do
     %{struct | device: %{device | type: :device}}
+  end
+
+  # Period must be a calendar reference
+  defp amend_struct_spec_for_cause(
+         %SpecialEvent{period: %ObjectIdentifier{type: type} = period} = struct,
+         _cause
+       )
+       when type != :calendar do
+    %{struct | period: %{period | type: :calendar}}
   end
 
   defp amend_struct_spec_for_cause(%EventEnrollment{} = struct, _cause) do

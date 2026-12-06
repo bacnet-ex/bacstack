@@ -51,6 +51,8 @@ defmodule BACnet.Protocol.Recipient do
   @enforce_keys @fields
   defstruct @fields
 
+  defguardp is_network_number(network) when is_integer(network) and network in 0..65_535
+
   @doc """
   Encodes a BACnet recipient into application tags encoding.
   """
@@ -90,8 +92,7 @@ defmodule BACnet.Protocol.Recipient do
           address: %RecipientAddress{network: net, address: mac}
         } = _t
       )
-      when is_integer(net) and net >= 0 and net <= 65_535 and
-             (is_binary(mac) or mac == :broadcast) do
+      when is_network_number(net) and (is_binary(mac) or mac == :broadcast) do
     # mac == :broadcast or String.match?(mac, ~r/[A-Z0-9]+/)
     true
   end
@@ -126,7 +127,8 @@ defmodule BACnet.Protocol.Recipient do
 
   defp do_parse({:constructed, {1, tags, 0}}) do
     case tags do
-      [{:unsigned_integer, network}, {:octet_string, mac_addr} | _tl] ->
+      [{:unsigned_integer, network}, {:octet_string, mac_addr} | _tl]
+      when is_network_number(network) ->
         recip = %__MODULE__{
           type: :address,
           address: %RecipientAddress{
@@ -137,6 +139,9 @@ defmodule BACnet.Protocol.Recipient do
         }
 
         {:ok, recip}
+
+      [{:unsigned_integer, _network}, {:octet_string, _mac_addr} | _tl] ->
+        {:error, :invalid_network_number}
 
       _term ->
         {:error, :invalid_tags}
@@ -153,9 +158,13 @@ defmodule BACnet.Protocol.Recipient do
            _recipient,
          _opts
        ) do
-    {:ok,
-     {:constructed,
-      {1, [unsigned_integer: net, octet_string: if(addr == :broadcast, do: "", else: addr)], 0}}}
+    if is_network_number(net) do
+      {:ok,
+       {:constructed,
+        {1, [unsigned_integer: net, octet_string: if(addr == :broadcast, do: "", else: addr)], 0}}}
+    else
+      {:error, :invalid_network_number}
+    end
   end
 
   defp do_encode(%__MODULE__{type: :device} = recipient, opts) do

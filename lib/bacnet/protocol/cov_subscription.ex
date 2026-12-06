@@ -49,7 +49,7 @@ defmodule BACnet.Protocol.CovSubscription do
   """
   @type t :: %__MODULE__{
           recipient: Recipient.t(),
-          recipient_process: non_neg_integer(),
+          recipient_process: ApplicationTags.unsigned32(),
           monitored_object_property: ObjectPropertyRef.t(),
           issue_confirmed_notifications: boolean(),
           time_remaining: non_neg_integer(),
@@ -73,6 +73,7 @@ defmodule BACnet.Protocol.CovSubscription do
   @spec encode(t(), Keyword.t()) :: {:ok, ApplicationTags.encoding_list()} | {:error, term()}
   def encode(%__MODULE__{} = cov, opts \\ []) do
     with {:ok, [recipient]} <- Recipient.encode(cov.recipient, opts),
+         :ok <- validate_process_identifier(cov.recipient_process),
          {:ok, process_id, _header} <-
            ApplicationTags.encode_value({:unsigned_integer, cov.recipient_process}, opts),
          {:ok, obj_prop} <- ObjectPropertyRef.encode(cov.monitored_object_property, opts),
@@ -122,9 +123,10 @@ defmodule BACnet.Protocol.CovSubscription do
          {:ok, {recipient, _rest}} <- Recipient.parse([recipient_raw]),
          {:ok, {:unsigned_integer, process_id}} <-
            ApplicationTags.unfold_to_type(:unsigned_integer, process_identifier_raw),
+         :ok <- validate_process_identifier(process_id),
          {:ok, {:constructed, {1, objpropref_raw, _len}}, rest} <-
            pattern_extract_tags(rest, {:constructed, {1, _c, _l}}, nil, false),
-         {:ok, {objpropref, _rest}} <- ObjectPropertyRef.parse(objpropref_raw),
+         {:ok, {objpropref, _rest}} <- ObjectPropertyRef.parse(List.wrap(objpropref_raw)),
          {:ok, issue_confirmed, rest} <-
            pattern_extract_tags(rest, {:tagged, {2, _c, _l}}, :boolean, false),
          {:ok, time_remaining, rest} <-
@@ -172,4 +174,11 @@ defmodule BACnet.Protocol.CovSubscription do
   end
 
   def valid?(%__MODULE__{} = _t), do: false
+
+  @spec validate_process_identifier(term()) :: :ok | {:error, :invalid_process_identifier_value}
+  defp validate_process_identifier(process_id) do
+    if is_integer(process_id) and ApplicationTags.valid_uint?(process_id, 32),
+      do: :ok,
+      else: {:error, :invalid_process_identifier_value}
+  end
 end

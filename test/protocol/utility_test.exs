@@ -1,9 +1,39 @@
 defmodule BACnet.Test.Protocol.UtilityTest do
+  alias BACnet.Protocol.Utility
+
   use ExUnit.Case, async: true
 
   @moduletag :protocol_utility
 
-  doctest BACnet.Protocol.Utility
+  doctest Utility
+
+  test "accepts named property reference identifiers" do
+    assert Utility.valid_property_reference_identifier?(:present_value)
+    assert Utility.valid_property_reference_identifier?(:max_bvlc_length_accepted)
+  end
+
+  test "accepts unsigned 32-bit property reference identifiers" do
+    assert Utility.valid_property_reference_identifier?(0)
+    assert Utility.valid_property_reference_identifier?(512)
+    assert Utility.valid_property_reference_identifier?(4_294_967_295)
+  end
+
+  test "rejects property reference selectors by name and number" do
+    refute Utility.valid_property_reference_identifier?(:all)
+    refute Utility.valid_property_reference_identifier?(:optional)
+    refute Utility.valid_property_reference_identifier?(:required)
+    refute Utility.valid_property_reference_identifier?(8)
+    refute Utility.valid_property_reference_identifier?(80)
+    refute Utility.valid_property_reference_identifier?(105)
+  end
+
+  test "rejects unknown names and values outside the property identifier type" do
+    refute Utility.valid_property_reference_identifier?(:unknown_property)
+    refute Utility.valid_property_reference_identifier?(-1)
+    refute Utility.valid_property_reference_identifier?(4_294_967_296)
+    refute Utility.valid_property_reference_identifier?(85.0)
+    refute Utility.valid_property_reference_identifier?("present_value")
+  end
 
   # Callers in lib expand this macro while the project compiles, before
   # coverage instrumentation, so those calls stay at 0%. Compiling a caller

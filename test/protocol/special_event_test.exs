@@ -1,4 +1,5 @@
 defmodule BACnet.Protocol.SpecialEventTest do
+  alias BACnet.Protocol.ApplicationTags
   alias BACnet.Protocol.ApplicationTags.Encoding
   alias BACnet.Protocol.BACnetDate
   alias BACnet.Protocol.BACnetTime
@@ -256,6 +257,46 @@ defmodule BACnet.Protocol.SpecialEventTest do
 
   test "decode special event invalid missing period" do
     assert {:error, :invalid_tags} = SpecialEvent.parse(constructed: {2, [], 0})
+  end
+
+  test "decode special event rejects a non-calendar object reference" do
+    assert {:ok, reference} =
+             ApplicationTags.create_tag_encoding(1, :object_identifier, %ObjectIdentifier{
+               type: :device,
+               instance: 0
+             })
+
+    assert {:error, :invalid_period} =
+             SpecialEvent.parse([reference, {:constructed, {2, [], 0}}, {:tagged, {3, <<1>>, 1}}])
+  end
+
+  test "decode special event with a time tag and no value tag" do
+    assert {:ok, tag, <<>>} = ApplicationTags.decode(<<0x2E, 0xB4, 8, 0, 0, 0, 0x2F>>)
+
+    assert {:error, :invalid_tags} =
+             SpecialEvent.parse([
+               {:tagged, {1, <<1, 128, 0, 0>>, 4}},
+               tag,
+               {:tagged, {3, <<1>>, 1}}
+             ])
+  end
+
+  test "decode special event rejects priority zero" do
+    assert {:error, :invalid_priority} =
+             SpecialEvent.parse(
+               tagged: {1, <<1, 128, 0, 0>>, 4},
+               constructed: {2, [], 0},
+               tagged: {3, <<0>>, 1}
+             )
+  end
+
+  test "decode special event rejects priority seventeen" do
+    assert {:error, :invalid_priority} =
+             SpecialEvent.parse(
+               tagged: {1, <<1, 128, 0, 0>>, 4},
+               constructed: {2, [], 0},
+               tagged: {3, <<17>>, 1}
+             )
   end
 
   test "decode special event invalid time value" do
@@ -529,6 +570,15 @@ defmodule BACnet.Protocol.SpecialEventTest do
              })
   end
 
+  test "encode special event rejects a non-calendar object reference" do
+    assert {:error, :invalid_period} =
+             SpecialEvent.encode(%SpecialEvent{
+               period: %ObjectIdentifier{type: :device, instance: 0},
+               list: [],
+               priority: 1
+             })
+  end
+
   test "encode special event invalid time value" do
     assert {:error, :invalid_time_value} =
              SpecialEvent.encode(%SpecialEvent{
@@ -607,6 +657,24 @@ defmodule BACnet.Protocol.SpecialEventTest do
                },
                list: [],
                priority: :hello_there
+             })
+  end
+
+  test "encode special event rejects priority zero" do
+    assert {:error, :invalid_priority} =
+             SpecialEvent.encode(%SpecialEvent{
+               period: %ObjectIdentifier{type: :calendar, instance: 0},
+               list: [],
+               priority: 0
+             })
+  end
+
+  test "encode special event rejects priority seventeen" do
+    assert {:error, :invalid_priority} =
+             SpecialEvent.encode(%SpecialEvent{
+               period: %ObjectIdentifier{type: :calendar, instance: 0},
+               list: [],
+               priority: 17
              })
   end
 
@@ -778,6 +846,19 @@ defmodule BACnet.Protocol.SpecialEventTest do
                ],
                priority: 2
              })
+  end
+
+  test "special event rejects an unspecified time component" do
+    refute SpecialEvent.valid?(%SpecialEvent{
+             period: %ObjectIdentifier{type: :calendar, instance: 0},
+             list: [
+               %TimeValue{
+                 time: %BACnetTime{hour: :unspecified, minute: 0, second: 0, hundredth: 0},
+                 value: Encoding.create!({:enumerated, 1})
+               }
+             ],
+             priority: 1
+           })
   end
 
   test "invalid special event calendar entry" do

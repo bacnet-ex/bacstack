@@ -111,7 +111,7 @@ defmodule BACnet.Protocol.SpecialEvent do
                   {:ok, {:constructed, {0, entry, 0}}}
                 end
 
-              %ObjectIdentifier{} ->
+              %ObjectIdentifier{type: Constants.macro_assert_name(:object_type, :calendar)} ->
                 ApplicationTags.create_tag_encoding(1, :object_identifier, event.period)
 
               _else ->
@@ -128,6 +128,7 @@ defmodule BACnet.Protocol.SpecialEvent do
              _else, _acc ->
                {:halt, {:error, :invalid_time_value}}
            end),
+         :ok <- validate_priority(event.priority),
          {:ok, priority} <-
            ApplicationTags.create_tag_encoding(3, :unsigned_integer, event.priority) do
       event_list =
@@ -158,7 +159,7 @@ defmodule BACnet.Protocol.SpecialEvent do
          {:ok, {:constructed, {2, schedule_raw, 0}}, rest} <-
            pattern_extract_tags(rest, {:constructed, {2, _v, _l}}, nil, false),
          {:ok, schedules} when is_list(schedules) <-
-           Enum.reduce_while(1..100_000//1, {:ok, {[], schedule_raw}}, fn
+           Enum.reduce_while(1..100_000//1, {:ok, {[], List.wrap(schedule_raw)}}, fn
              _ind, {:ok, {acc, []}} ->
                {:halt, {:ok, acc}}
 
@@ -169,7 +170,8 @@ defmodule BACnet.Protocol.SpecialEvent do
                end
            end),
          {:ok, priority, rest} <-
-           pattern_extract_tags(rest, {:tagged, {3, _c, _l}}, :unsigned_integer, false) do
+           pattern_extract_tags(rest, {:tagged, {3, _c, _l}}, :unsigned_integer, false),
+         :ok <- validate_priority(priority) do
       schedule = %__MODULE__{
         period: period,
         list: Enum.reverse(schedules),
@@ -230,13 +232,24 @@ defmodule BACnet.Protocol.SpecialEvent do
   end
 
   defp parse_period([{:tagged, {1, _raw, _len}} = tag | rest]) do
-    with {:ok, {:object_identifier, obj}} <-
-           ApplicationTags.unfold_to_type(:object_identifier, tag) do
-      {:ok, obj, rest}
+    case ApplicationTags.unfold_to_type(:object_identifier, tag) do
+      {:ok, {:object_identifier, %ObjectIdentifier{type: :calendar} = obj}} ->
+        {:ok, obj, rest}
+
+      {:ok, {:object_identifier, _obj}} ->
+        {:error, :invalid_period}
+
+      {:error, _reason} = error ->
+        error
     end
   end
 
   defp parse_period(_else), do: {:error, :invalid_tags}
+
+  @spec validate_priority(term()) :: :ok | {:error, :invalid_priority | :invalid_value}
+  defp validate_priority(priority) when priority in 1..16, do: :ok
+  defp validate_priority(priority) when is_integer(priority), do: {:error, :invalid_priority}
+  defp validate_priority(_priority), do: {:error, :invalid_value}
 
   defp validate_list(list) when is_list(list) do
     Enum.all?(list, fn

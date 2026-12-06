@@ -103,6 +103,40 @@ defmodule BACnet.Protocol.RecipientTest do
              })
   end
 
+  test "decode recipient rejects network numbers outside Unsigned16" do
+    assert {:error, :invalid_network_number} =
+             Recipient.parse(constructed: {1, [unsigned_integer: 65_536, octet_string: ""], 0})
+
+    assert {:error, :invalid_network_number} =
+             Recipient.parse(constructed: {1, [unsigned_integer: -1, octet_string: ""], 0})
+  end
+
+  test "encode recipient rejects network numbers outside Unsigned16" do
+    address = %RecipientAddress{network: 65_536, address: :broadcast}
+    recipient = %Recipient{type: :address, address: address, device: nil}
+
+    assert {:error, :invalid_network_number} = Recipient.encode(recipient)
+
+    assert {:error, :invalid_network_number} =
+             Recipient.encode(%{recipient | address: %{address | network: -1}})
+  end
+
+  test "recipient accepts the Unsigned16 network number limits" do
+    local = %Recipient{
+      type: :address,
+      address: %RecipientAddress{network: 0, address: :broadcast},
+      device: nil
+    }
+
+    global = %{local | address: %RecipientAddress{network: 65_535, address: :broadcast}}
+
+    assert {:ok, local_tags} = Recipient.encode(local)
+    assert {:ok, {^local, []}} = Recipient.parse(local_tags)
+
+    assert {:ok, global_tags} = Recipient.encode(global)
+    assert {:ok, {^global, []}} = Recipient.parse(global_tags)
+  end
+
   test "valid recipient" do
     assert true ==
              Recipient.valid?(%Recipient{

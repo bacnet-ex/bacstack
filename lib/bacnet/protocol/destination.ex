@@ -105,13 +105,13 @@ defmodule BACnet.Protocol.Destination do
   def parse(tags) when is_list(tags) do
     case tags do
       [
-        {:bitstring, days},
+        {:bitstring, _days} = days_raw,
         {:time, from_time},
         {:time, to_time},
         recipient_raw,
         {:unsigned_integer, process_id},
         {:boolean, issue_confirmed},
-        {:bitstring, event_trans}
+        {:bitstring, _transitions} = transitions_raw
         | rest
       ] ->
         with :ok <-
@@ -119,13 +119,15 @@ defmodule BACnet.Protocol.Destination do
                  do: :ok,
                  else: {:error, :invalid_process_identifier_value}
                ),
-             {:ok, {recipient, _rest}} <- Recipient.parse([recipient_raw]) do
+             {:ok, {recipient, _rest}} <- Recipient.parse([recipient_raw]),
+             {:ok, {valid_days, _rest}} <- DaysOfWeek.parse([days_raw]),
+             {:ok, {transitions, _rest}} <- EventTransitionBits.parse([transitions_raw]) do
           dest = %__MODULE__{
             recipient: recipient,
             process_identifier: process_id,
             issue_confirmed_notifications: issue_confirmed,
-            transitions: EventTransitionBits.from_bitstring(event_trans),
-            valid_days: DaysOfWeek.from_bitstring(days),
+            transitions: transitions,
+            valid_days: valid_days,
             from_time: from_time,
             to_time: to_time
           }
