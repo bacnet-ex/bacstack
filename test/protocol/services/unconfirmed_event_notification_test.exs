@@ -1,4 +1,5 @@
 defmodule BACnet.Test.Protocol.Services.UnconfirmedEventNotificationTest do
+  alias BACnet.Protocol.APDU
   alias BACnet.Protocol.APDU.UnconfirmedServiceRequest
   alias BACnet.Protocol.ApplicationTags.Encoding
   alias BACnet.Protocol.BACnetTime
@@ -96,6 +97,41 @@ defmodule BACnet.Test.Protocol.Services.UnconfirmedEventNotificationTest do
                       ], 0}}, 0}
                ]
              })
+  end
+
+  test "decoding UnconfirmedEventNotification preserves the alarm with an unsupported Message Text code page" do
+    # Message Text [7] uses Microsoft DBCS, code page 950, with the character 一.
+    raw =
+      <<0x10, 0x03, 0x09, 123, 0x1C, 0x02, 0x00, 0x00, 0x01, 0x2C, 0x00, 0x00, 0x00, 0x02, 0x3E,
+        0x19, 17, 0x3F, 0x49, 1, 0x59, 200, 0x69, 6, 0x7D, 5, 1, 0x03, 0xB6, 0xA4, 0x40, 0x89, 0,
+        0x99, 1, 0xA9, 3, 0xB9, 0, 0xCE, 0x6E, 0x09, 85, 0x2E, 0x44, 0x3F, 0x80, 0x00, 0x00, 0x2F,
+        0x6F, 0xCF>>
+
+    assert {:ok, %UnconfirmedServiceRequest{} = request} = APDU.decode(raw)
+
+    assert {:ok,
+            %UnconfirmedEventNotification{
+              process_identifier: 123,
+              initiating_device: %ObjectIdentifier{type: :device, instance: 1},
+              event_object: %ObjectIdentifier{type: :analog_input, instance: 2},
+              timestamp: %BACnetTimestamp{type: :sequence_number, sequence_number: 17},
+              notification_class: 1,
+              priority: 200,
+              event_type: :complex_event_type,
+              message_text: nil,
+              notify_type: :alarm,
+              ack_required: true,
+              from_state: :high_limit,
+              to_state: :normal,
+              event_values: %ComplexEventType{
+                property_values: [
+                  %PropertyValue{
+                    property_identifier: :present_value,
+                    property_value: %Encoding{type: :real, value: 1.0}
+                  }
+                ]
+              }
+            }} = UnconfirmedEventNotification.from_apdu(request)
   end
 
   test "decoding UnconfirmedEventNotification invalid missing pattern" do

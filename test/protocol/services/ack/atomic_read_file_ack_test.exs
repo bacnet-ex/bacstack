@@ -1,4 +1,5 @@
 defmodule BACnet.Test.Protocol.Services.AtomicReadFileAckTest do
+  alias BACnet.Protocol.APDU
   alias BACnet.Protocol.APDU.ComplexACK
   alias BACnet.Protocol.APDU.SimpleACK
   alias BACnet.Protocol.Services.Ack.AtomicReadFileAck
@@ -59,6 +60,25 @@ defmodule BACnet.Test.Protocol.Services.AtomicReadFileAckTest do
                     ], 0}
                ]
              })
+  end
+
+  test "decoding and encoding AtomicReadFileAck with zero records" do
+    raw = <<0x30, 0x01, 0x06, 0x11, 0x1E, 0x31, 14, 0x21, 0, 0x1F>>
+
+    ack = %AtomicReadFileAck{
+      stream_access: false,
+      start_position: 14,
+      record_count: 0,
+      data: [],
+      eof: true
+    }
+
+    assert {:ok, %ComplexACK{} = apdu} = APDU.decode(raw)
+    assert {:ok, ^ack} = AtomicReadFileAck.from_apdu(apdu)
+
+    assert {:ok, apdu} = AtomicReadFileAck.to_apdu(ack, 1)
+    assert {:ok, encoded} = ComplexACK.encode(apdu)
+    assert IO.iodata_to_binary(encoded) == raw
   end
 
   test "decoding AtomicReadFileAck rejects a record count that differs from the data" do

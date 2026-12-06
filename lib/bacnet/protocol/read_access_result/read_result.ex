@@ -78,6 +78,8 @@ defmodule BACnet.Protocol.ReadAccessResult.ReadResult do
             else
               {:ok, nil}
             end),
+         nil <-
+           if(result.property_value && result.error, do: {:error, :invalid_value_and_error}),
          {:ok, prop_value} <-
            (cond do
               is_list(result.property_value) ->
@@ -95,13 +97,8 @@ defmodule BACnet.Protocol.ReadAccessResult.ReadResult do
                 end
 
               result.property_value ->
-                if result.error do
-                  {:error, :invalid_value_and_error}
-                else
-                  with {:ok, value} <-
-                         Encoding.to_encoding(result.property_value),
-                       do: {:ok, {:constructed, {4, value, 0}}}
-                end
+                with {:ok, value} <- Encoding.to_encoding(result.property_value),
+                     do: {:ok, {:constructed, {4, value, 0}}}
 
               true ->
                 {:ok, nil}

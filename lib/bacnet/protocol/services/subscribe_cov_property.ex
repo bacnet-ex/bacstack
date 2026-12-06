@@ -80,7 +80,7 @@ defmodule BACnet.Protocol.Services.SubscribeCovProperty do
           process_identifier: ApplicationTags.unsigned32(),
           monitored_object: Protocol.ObjectIdentifier.t(),
           issue_confirmed_notifications: boolean() | nil,
-          lifetime: non_neg_integer() | nil,
+          lifetime: pos_integer() | nil,
           monitored_property: Protocol.PropertyRef.t(),
           cov_increment: float() | nil
         }
@@ -210,6 +210,9 @@ defmodule BACnet.Protocol.Services.SubscribeCovProperty do
            (case service.lifetime do
               nil ->
                 {:ok, nil}
+
+              lifetime when lifetime == 0 ->
+                {:error, :invalid_lifetime}
 
               _term ->
                 if service.issue_confirmed_notifications == nil do

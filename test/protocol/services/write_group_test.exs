@@ -1,4 +1,5 @@
 defmodule BACnet.Test.Protocol.Services.WriteGroupTest do
+  alias BACnet.Protocol.APDU
   alias BACnet.Protocol.APDU.UnconfirmedServiceRequest
   alias BACnet.Protocol.ApplicationTags.Encoding
   alias BACnet.Protocol.GroupChannelValue
@@ -158,6 +159,44 @@ defmodule BACnet.Test.Protocol.Services.WriteGroupTest do
                     ], 0}
                ]
              })
+  end
+
+  test "decoding WriteGroup with a negative signed channel value" do
+    raw = <<0x10, 0x0A, 0x09, 23, 0x19, 8, 0x2E, 0x09, 3, 0x31, 0xFF, 0x2F>>
+    assert {:ok, %UnconfirmedServiceRequest{} = request} = APDU.decode(raw)
+
+    assert {:ok,
+            %WriteGroup{
+              group_number: 23,
+              write_priority: 8,
+              changelist: [
+                %GroupChannelValue{
+                  channel: 3,
+                  overriding_priority: nil,
+                  value: %Encoding{encoding: :primitive, type: :signed_integer, value: -1}
+                }
+              ],
+              inhibit_delay: nil
+            }} = WriteGroup.from_apdu(request)
+  end
+
+  test "decoding WriteGroup with a positive signed channel value" do
+    raw = <<0x10, 0x0A, 0x09, 23, 0x19, 8, 0x2E, 0x09, 3, 0x31, 1, 0x2F>>
+    assert {:ok, %UnconfirmedServiceRequest{} = request} = APDU.decode(raw)
+
+    assert {:ok,
+            %WriteGroup{
+              group_number: 23,
+              write_priority: 8,
+              changelist: [
+                %GroupChannelValue{
+                  channel: 3,
+                  overriding_priority: nil,
+                  value: %Encoding{encoding: :primitive, type: :signed_integer, value: 1}
+                }
+              ],
+              inhibit_delay: nil
+            }} = WriteGroup.from_apdu(request)
   end
 
   test "decoding WriteGroup invalid changelist" do

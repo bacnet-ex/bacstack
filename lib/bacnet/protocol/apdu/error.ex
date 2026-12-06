@@ -83,14 +83,14 @@ defmodule BACnet.Protocol.APDU.Error do
 
     require Constants
 
-    @constructed_error_services [
-      :add_list_element,
-      :confirmed_private_transfer,
-      :create_object,
-      :remove_list_element,
-      :subscribe_cov_property_multiple,
-      :vt_close,
-      :write_property_multiple
+    @constructed_error_service_ids [
+      Constants.macro_by_name(:confirmed_service_choice, :add_list_element),
+      Constants.macro_by_name(:confirmed_service_choice, :confirmed_private_transfer),
+      Constants.macro_by_name(:confirmed_service_choice, :create_object),
+      Constants.macro_by_name(:confirmed_service_choice, :remove_list_element),
+      Constants.macro_by_name(:confirmed_service_choice, :subscribe_cov_property_multiple),
+      Constants.macro_by_name(:confirmed_service_choice, :vt_close),
+      Constants.macro_by_name(:confirmed_service_choice, :write_property_multiple)
     ]
 
     @doc """
@@ -119,7 +119,7 @@ defmodule BACnet.Protocol.APDU.Error do
             invoke_id: invoke_id
           } = apdu
         ) do
-      unless invoke_id >= 0 and invoke_id <= 255 do
+      if invoke_id < 0 or invoke_id > 255 do
         raise ArgumentError,
               "Invoke ID must be between 0 and 255 inclusive, got: #{inspect(invoke_id)}"
       end
@@ -146,7 +146,7 @@ defmodule BACnet.Protocol.APDU.Error do
         end
 
       {class, code} =
-        if apdu.service in @constructed_error_services do
+        if service in @constructed_error_service_ids do
           {:ok, binary} =
             ApplicationTags.encode(
               {:constructed,

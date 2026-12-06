@@ -52,7 +52,7 @@ defmodule BACnet.Protocol.ReadAccessResultTest do
              )
   end
 
-  test "decode read access result empty" do
+  test "decode read access result with an empty result list" do
     assert {:ok,
             {%ReadAccessResult{
                object_identifier: %ObjectIdentifier{
@@ -60,15 +60,15 @@ defmodule BACnet.Protocol.ReadAccessResultTest do
                  instance: 2
                },
                results: []
-             }, []}} = ReadAccessResult.parse(tagged: {0, <<0::size(10), 2::size(22)>>, 4})
-  end
-
-  test "decode read access result empty invalid" do
-    assert {:error, :invalid_tags} =
+             }, []}} =
              ReadAccessResult.parse(
-               tagged: {0, <<0::size(10), 1::size(22)>>, 4},
+               tagged: {0, <<0, 0, 0, 2>>, 4},
                constructed: {1, [], 0}
              )
+  end
+
+  test "decode read access result rejects a missing result list" do
+    assert {:error, :invalid_tags} = ReadAccessResult.parse(tagged: {0, <<0, 0, 0, 2>>, 4})
   end
 
   test "decode read access result invalid missing" do
@@ -150,10 +150,11 @@ defmodule BACnet.Protocol.ReadAccessResultTest do
              })
   end
 
-  test "encode read access result empty" do
+  test "encode read access result includes the empty result list" do
     assert {:ok,
             [
-              tagged: {0, <<0, 0, 0, 2>>, 4}
+              tagged: {0, <<0, 0, 0, 2>>, 4},
+              constructed: {1, [], 0}
             ]} =
              ReadAccessResult.encode(%ReadAccessResult{
                object_identifier: %ObjectIdentifier{

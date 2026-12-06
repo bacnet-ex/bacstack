@@ -52,16 +52,9 @@ defmodule BACnet.Protocol.ReadAccessResult do
     with {:ok, obj, _header} <-
            ApplicationTags.encode_value({:object_identifier, result.object_identifier}),
          {:ok, properties} <- encode_result_list(result.results) do
-      result_list =
-        if properties != [] do
-          [{:constructed, {1, properties, 0}}]
-        else
-          []
-        end
-
       parameters = [
-        {:tagged, {0, obj, byte_size(obj)}}
-        | result_list
+        {:tagged, {0, obj, byte_size(obj)}},
+        {:constructed, {1, properties, 0}}
       ]
 
       {:ok, parameters}
@@ -78,7 +71,7 @@ defmodule BACnet.Protocol.ReadAccessResult do
     with {:ok, obj, rest} <-
            pattern_extract_tags(tags, {:tagged, {0, _t, _l}}, :object_identifier, false),
          {:ok, results_raw, rest} <-
-           pattern_extract_tags(rest, {:constructed, {1, _t, _l}}, nil, true),
+           pattern_extract_tags(rest, {:constructed, {1, _t, _l}}, nil, false),
          {:ok, results} <- parse_result_list(results_raw) do
       result = %__MODULE__{
         object_identifier: obj,
@@ -139,7 +132,7 @@ defmodule BACnet.Protocol.ReadAccessResult do
     end
   end
 
-  defp parse_result_list(nil), do: {:ok, []}
+  defp parse_result_list({:constructed, {1, [], _len}}), do: {:ok, []}
 
   defp parse_result_list({:constructed, {1, results, _len}}) do
     result =

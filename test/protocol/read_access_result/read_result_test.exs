@@ -244,6 +244,36 @@ defmodule BACnet.Protocol.ReadAccessResult.ReadResultTest do
              })
   end
 
+  test "encode read result rejects both a list property value and an access error" do
+    assert {:error, :invalid_value_and_error} =
+             ReadResult.encode(%ReadResult{
+               property_identifier: :present_value,
+               property_array_index: nil,
+               property_value: [Encoding.create!({:enumerated, 1})],
+               error: %BACnetError{class: :property, code: :unknown_property}
+             })
+  end
+
+  test "encode read result rejects both an empty list property value and an access error" do
+    assert {:error, :invalid_value_and_error} =
+             ReadResult.encode(%ReadResult{
+               property_identifier: :present_value,
+               property_array_index: nil,
+               property_value: [],
+               error: %BACnetError{class: :property, code: :unknown_property}
+             })
+  end
+
+  test "encode read result accepts an empty list property value on its own" do
+    assert {:ok, [tagged: {2, "U", 1}, constructed: {4, [], 0}]} =
+             ReadResult.encode(%ReadResult{
+               property_identifier: :present_value,
+               property_array_index: nil,
+               property_value: [],
+               error: nil
+             })
+  end
+
   test "decode read result rejects the all selector" do
     assert {:error, :invalid_property_identifier} =
              ReadResult.parse(

@@ -108,6 +108,34 @@ defmodule BACnet.Test.Protocol.APDU.ErrorTest do
     refute_segmentation(error)
   end
 
+  test "EncoderProtocol encodes the same AddListElement error for the service atom and ID" do
+    error = %Error{
+      invoke_id: 5,
+      service: :add_list_element,
+      class: :property,
+      code: :write_access_denied,
+      payload: [tagged: {1, <<1>>, 1}]
+    }
+
+    expected = <<0x50, 5, 0x08, 0x0E, 0x91, 2, 0x91, 40, 0x0F, 0x19, 1>>
+    assert raw(error) == expected
+    assert raw(%{error | service: 8}) == expected
+  end
+
+  test "EncoderProtocol encodes the same ConfirmedPrivateTransfer error for the service atom and ID" do
+    error = %Error{
+      invoke_id: 5,
+      service: :confirmed_private_transfer,
+      class: :property,
+      code: :write_access_denied,
+      payload: [tagged: {1, <<1, 76>>, 2}, tagged: {2, <<0>>, 1}]
+    }
+
+    expected = <<0x50, 5, 0x12, 0x0E, 0x91, 2, 0x91, 40, 0x0F, 0x1A, 1, 76, 0x29, 0>>
+    assert raw(error) == expected
+    assert raw(%{error | service: 18}) == expected
+  end
+
   defp refute_segmentation(apdu) do
     assert_raise RuntimeError, "Illegal function call, APDU can not be segmented", fn ->
       EncoderProtocol.encode_segmented(apdu, 50)

@@ -227,7 +227,7 @@ defmodule BACnet.Protocol.Services.Common do
              eventtype_raw
            ),
          {:ok, message_text, rest} <-
-           pattern_extract_tags(rest, {:tagged, {7, _t, _l}}, :character_string, true),
+           pattern_extract_tags(rest, {:tagged, {7, _t, _l}}, &decode_event_message_text/1, true),
          {:ok, notifytype_raw, rest} <-
            pattern_extract_tags(rest, {:tagged, {8, _t, _l}}, :unsigned_integer, false),
          {:ok, notifytype} <-
@@ -300,6 +300,17 @@ defmodule BACnet.Protocol.Services.Common do
     else
       {:error, :missing_pattern} -> {:error, :invalid_request_parameters}
       {:error, _err} = err -> err
+    end
+  end
+
+  @spec decode_event_message_text(ApplicationTags.encoding()) ::
+          {:ok, String.t() | nil} | {:error, term()}
+  defp decode_event_message_text(tag) do
+    case ApplicationTags.unfold_to_type(:character_string, tag) do
+      {:ok, {:character_string, text}} -> {:ok, text}
+      # ASHRAE 135 §§13.8.2 and 13.9.2 allow processing the notification without this text.
+      {:error, :unknown_character_string_encoding} -> {:ok, nil}
+      {:error, _reason} = error -> error
     end
   end
 

@@ -1537,7 +1537,7 @@ defmodule BACnet.Test.Protocol.APDUEncodingTest do
   end
 
   test "encoding error 4 (service as number)" do
-    assert {:ok, <<80, 2, 18, 145, 5, 145, 0>>} =
+    assert {:ok, <<80, 2, 18, 14, 145, 5, 145, 0, 15>>} =
              APDU.Error.encode(%APDU.Error{
                class: :services,
                code: :other,

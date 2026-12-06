@@ -364,6 +364,49 @@ defmodule BACnet.Test.Protocol.Services.SubscribeCovPropertyTest do
              )
   end
 
+  test "encoding SubscribeCovProperty rejects a zero lifetime" do
+    subscription = %SubscribeCovProperty{
+      process_identifier: 18,
+      monitored_object: %ObjectIdentifier{type: :analog_input, instance: 10},
+      issue_confirmed_notifications: false,
+      lifetime: 0,
+      monitored_property: %PropertyRef{
+        property_identifier: :present_value,
+        property_array_index: nil
+      },
+      cov_increment: nil
+    }
+
+    assert {:error, :invalid_lifetime} = SubscribeCovProperty.to_apdu(subscription, [])
+  end
+
+  test "encoding and decoding SubscribeCovProperty with a lifetime of one second" do
+    subscription = %SubscribeCovProperty{
+      process_identifier: 18,
+      monitored_object: %ObjectIdentifier{type: :analog_input, instance: 10},
+      issue_confirmed_notifications: false,
+      lifetime: 1,
+      monitored_property: %PropertyRef{
+        property_identifier: :present_value,
+        property_array_index: nil
+      },
+      cov_increment: nil
+    }
+
+    assert {:ok,
+            %ConfirmedServiceRequest{
+              parameters: [
+                tagged: {0, <<18>>, 1},
+                tagged: {1, <<0, 0, 0, 10>>, 4},
+                tagged: {2, <<0>>, 1},
+                tagged: {3, <<1>>, 1},
+                constructed: {4, [{:tagged, {0, "U", 1}}], 0}
+              ]
+            } = request} = SubscribeCovProperty.to_apdu(subscription, [])
+
+    assert {:ok, ^subscription} = SubscribeCovProperty.from_apdu(request)
+  end
+
   test "encoding SubscribeCovProperty cancellation" do
     assert {:ok,
             %ConfirmedServiceRequest{

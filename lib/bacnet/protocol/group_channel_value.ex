@@ -169,7 +169,7 @@ defmodule BACnet.Protocol.GroupChannelValue do
               :boolean,
               :enumerated,
               :unsigned_integer,
-              :integer,
+              :signed_integer,
               :real,
               :double,
               :date,

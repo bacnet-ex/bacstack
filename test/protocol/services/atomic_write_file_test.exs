@@ -1,4 +1,5 @@
 defmodule BACnet.Test.Protocol.Services.AtomicWriteFile do
+  alias BACnet.Protocol.APDU
   alias BACnet.Protocol.APDU.ConfirmedServiceRequest
   alias BACnet.Protocol.ObjectIdentifier
   alias BACnet.Protocol.Services.AtomicWriteFile
@@ -87,6 +88,24 @@ defmodule BACnet.Test.Protocol.Services.AtomicWriteFile do
                     ], 0}
                ]
              })
+  end
+
+  test "decoding and encoding AtomicWriteFile with zero records" do
+    raw = <<0x02, 0x25, 0x01, 0x07, 0xC4, 0x02, 0x80, 0x00, 154, 0x1E, 0x31, 40, 0x21, 0, 0x1F>>
+
+    service = %AtomicWriteFile{
+      object_identifier: %ObjectIdentifier{type: :file, instance: 154},
+      stream_access: false,
+      start_position: 40,
+      data: []
+    }
+
+    assert {:ok, %ConfirmedServiceRequest{} = request} = APDU.decode(raw)
+    assert {:ok, ^service} = AtomicWriteFile.from_apdu(request)
+
+    assert {:ok, request} = AtomicWriteFile.to_apdu(service, invoke_id: 1, max_segments: 4)
+    assert {:ok, encoded} = ConfirmedServiceRequest.encode(request)
+    assert IO.iodata_to_binary(encoded) == raw
   end
 
   test "decoding AtomicWriteFile rejects a record count that differs from the data" do

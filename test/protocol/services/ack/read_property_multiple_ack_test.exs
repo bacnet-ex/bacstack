@@ -1,4 +1,5 @@
 defmodule BACnet.Test.Protocol.Services.ReadPropertyMultipleAckTest do
+  alias BACnet.Protocol.APDU
   alias BACnet.Protocol.APDU.ComplexACK
   alias BACnet.Protocol.APDU.SimpleACK
   alias BACnet.Protocol.ApplicationTags.Encoding
@@ -160,6 +161,21 @@ defmodule BACnet.Test.Protocol.Services.ReadPropertyMultipleAckTest do
                     ], 0}
                ]
              })
+  end
+
+  test "decoding ReadPropertyMultipleAck with an empty property result list for an object" do
+    raw = <<0x30, 0x01, 0x0E, 0x0C, 0x00, 0x00, 0x00, 0x01, 0x1E, 0x1F>>
+    assert {:ok, %ComplexACK{} = ack} = APDU.decode(raw)
+
+    assert {:ok,
+            %ReadPropertyMultipleAck{
+              results: [
+                %ReadAccessResult{
+                  object_identifier: %ObjectIdentifier{type: :analog_input, instance: 1},
+                  results: []
+                }
+              ]
+            }} = ReadPropertyMultipleAck.from_apdu(ack)
   end
 
   test "decoding ReadPropertyMultipleAck empty results" do
@@ -465,6 +481,23 @@ defmodule BACnet.Test.Protocol.Services.ReadPropertyMultipleAckTest do
                  }
                ]
              })
+  end
+
+  test "encoding ReadPropertyMultipleAck emits both tags for an empty property result list" do
+    ack = %ReadPropertyMultipleAck{
+      results: [
+        %ReadAccessResult{
+          object_identifier: %ObjectIdentifier{type: :analog_input, instance: 1},
+          results: []
+        }
+      ]
+    }
+
+    assert {:ok, apdu} = ReadPropertyMultipleAck.to_apdu(ack, 1)
+    assert {:ok, raw} = ComplexACK.encode(apdu)
+
+    assert IO.iodata_to_binary(raw) ==
+             <<0x30, 0x01, 0x0E, 0x0C, 0x00, 0x00, 0x00, 0x01, 0x1E, 0x1F>>
   end
 
   test "encoding ReadPropertyMultipleAck rejects an empty list of read access results" do
