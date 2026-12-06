@@ -156,6 +156,7 @@ defmodule BACnet.Stack.Client do
             retry_count: non_neg_integer(),
             monotonic_time: integer(),
             response_endpoint: SegmentationEndpoint.t() | nil,
+            segmented_role: :incoming | :outgoing | nil,
             timer: reference() | nil
           }
 
@@ -169,6 +170,7 @@ defmodule BACnet.Stack.Client do
       :retry_count,
       :monotonic_time,
       :response_endpoint,
+      :segmented_role,
       :timer
     ]
     @enforce_keys @fields
@@ -249,7 +251,9 @@ defmodule BACnet.Stack.Client do
             notification_receiver: [Process.dest()],
             notification_recv_monitors: %{optional(pid()) => reference()},
             segmentator: Segmentator.server(),
+            segmentator_monitor: reference(),
             segments_store: SegmentsStore.server(),
+            segments_store_monitor: reference(),
             transport_broadcast_addr: term(),
             transport_mod: module(),
             transport_pid: TransportBehaviour.transport(),
@@ -273,7 +277,9 @@ defmodule BACnet.Stack.Client do
       :notification_receiver,
       :notification_recv_monitors,
       :segmentator,
+      :segmentator_monitor,
       :segments_store,
+      :segments_store_monitor,
       :transport_broadcast_addr,
       :transport_mod,
       :transport_pid,
@@ -690,7 +696,9 @@ defmodule BACnet.Stack.Client do
       notification_receiver: receivers,
       notification_recv_monitors: receiver_monitors,
       segmentator: opts.segmentator,
+      segmentator_monitor: Process.monitor(GenServer.whereis(opts.segmentator)),
       segments_store: opts.segments_store,
+      segments_store_monitor: Process.monitor(GenServer.whereis(opts.segments_store)),
       transport_broadcast_addr: transport_mod.get_broadcast_address(transport_pid),
       transport_mod: transport_mod,
       transport_pid: transport_pid,
@@ -1231,10 +1239,47 @@ defmodule BACnet.Stack.Client do
     {:noreply, new_state}
   end
 
+  def handle_info({:DOWN, ref, :process, _pid, reason}, %State{} = state)
+      when ref == state.segmentator_monitor do
+    # Segmentator is DOWN - remove any sent APDUs
+
+    new_state =
+      Enum.reduce(state.apdu_timers, state, fn
+        # timer: nil because that means we're still sending segments,
+        # but when timer is present, sending is already done
+        {key, %ApduTimer{segmented_role: :outgoing, timer: nil} = timer}, acc ->
+          GenServer.reply(timer.call_ref, {:error, {:segmentator_down, reason}})
+          remove_apdu_timer(key, timer, acc)
+
+        _timer, acc ->
+          acc
+      end)
+
+    {:noreply, new_state}
+  end
+
+  def handle_info({:DOWN, ref, :process, _pid, reason}, %State{} = state)
+      when ref == state.segments_store_monitor do
+    # SegmentsStore is DOWN - remove any sent APDUs waiting for response
+
+    new_state =
+      Enum.reduce(state.apdu_timers, state, fn
+        {key, %ApduTimer{segmented_role: :incoming} = timer}, acc ->
+          GenServer.reply(timer.call_ref, {:error, {:segments_store_down, reason}})
+          remove_apdu_timer(key, timer, acc)
+
+        _timer, acc ->
+          acc
+      end)
+
+    {:noreply, new_state}
+  end
+
   def handle_info({:DOWN, ref, :process, pid, _reason}, %State{} = state) do
     # Only remove the subscription that owns this monitor
     # A stale DOWN from a previous subscription must not
     # remove a newer subscription for the same PID
+
     new_state =
       case Map.fetch(state.notification_recv_monitors, pid) do
         {:ok, ^ref} ->
@@ -1600,7 +1645,14 @@ defmodule BACnet.Stack.Client do
          state
        ) do
     if timer.timer, do: Process.cancel_timer(timer.timer)
-    receiving = %ApduTimer{timer | timer: nil, response_endpoint: endpoint}
+
+    receiving = %ApduTimer{
+      timer
+      | timer: nil,
+        response_endpoint: endpoint,
+        segmented_role: :incoming
+    }
+
     %{state | apdu_timers: Map.put(state.apdu_timers, key, receiving)}
   end
 
@@ -1933,7 +1985,7 @@ defmodule BACnet.Stack.Client do
          %type{} = apdu,
          portal,
          npci_id,
-         %State{} = state
+         %State{transport_mod: trans_mod} = state
        )
        when type in [APDU.ComplexACK, APDU.SimpleACK] do
     endpoint = incoming_segmentation_endpoint(source_address, bvlc, npci, portal, state)
@@ -1950,6 +2002,34 @@ defmodule BACnet.Stack.Client do
           npci_id,
           new_state
         )
+
+      # Receiving a SimpleACK during SEGMENTED_CONF is INVALID_APDU_IN_THIS_STATE
+      {%ApduTimer{response_endpoint: seg} = timer, new_state}
+      when not is_nil(seg) and type == APDU.SimpleACK ->
+        abort = %APDU.Abort{
+          sent_by_server: false,
+          invoke_id: apdu.invoke_id,
+          reason: Constants.macro_assert_name(:abort_reason, :invalid_apdu_in_this_state)
+        }
+
+        SegmentsStore.cancel(state.segments_store, endpoint, abort)
+
+        send_opts = [destination: npci.source]
+
+        Telemetry.execute_client_send_error(
+          self(),
+          source_address,
+          apdu,
+          send_opts,
+          abort,
+          :segmented_invalid_simpleack,
+          state
+        )
+
+        trans_mod.send(portal, source_address, abort, transport_send_opts(send_opts))
+
+        GenServer.reply(timer.call_ref, {:error, :invalid_apdu_in_this_state})
+        new_state
 
       {%ApduTimer{} = timer, new_state} ->
         Telemetry.execute_client_request_stop(
@@ -2311,6 +2391,7 @@ defmodule BACnet.Stack.Client do
                 retry_count: if(apdu_too_long, do: state.opts.apdu_retries, else: 0),
                 monotonic_time: sys_mono_time,
                 response_endpoint: nil,
+                segmented_role: if(apdu_too_long, do: :outgoing),
                 # If we're sending segmented,
                 # the timer will be setup when the Segmentator reports back
                 timer:

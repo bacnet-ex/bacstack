@@ -122,9 +122,10 @@ if Code.ensure_loaded?(Circuits.UART) do
     @mstp_start_byte 0x55
     @mstp_preamble_byte 0xFF
 
-    # Max-APDU for a regular packet is 0-501,
+    # Max-APDU for a regular packet is 0-480 (501 NPDU),
     # Max-APDU 1476 requires COBS Encoding (available since 135-2016)
-    @max_apdu 501
+    @max_apdu 480
+    @max_npdu 501
     @max_apdu_extended 1476
     @max_npdu_extended 1497
 
@@ -480,7 +481,7 @@ if Code.ensure_loaded?(Circuits.UART) do
     been taken into account when calculating this number.
     """
     @spec max_npdu_length() :: pos_integer()
-    def max_npdu_length(), do: @max_apdu
+    def max_npdu_length(), do: @max_npdu
 
     @doc """
     Get the maximum extended NPDU length for this transport,
@@ -517,7 +518,7 @@ if Code.ensure_loaded?(Circuits.UART) do
       if opts[:allow_extended_apdu] do
         @max_npdu_extended
       else
-        @max_apdu
+        @max_npdu
       end
     end
 
@@ -824,7 +825,7 @@ if Code.ensure_loaded?(Circuits.UART) do
       with {:ok, {npci, bin_data}} <- build_result,
            bin_len = IO.iodata_length([npci, bin_data]),
            # With COBS-Encoding we can go higher (opt-in behaviour)
-           max_npdu_len = if(opts[:allow_extended_apdu], do: @max_npdu_extended, else: @max_apdu),
+           max_npdu_len = if(opts[:allow_extended_apdu], do: @max_npdu_extended, else: @max_npdu),
            :ok <-
              (if bin_len > max_npdu_len do
                 {:error, :apdu_too_long}

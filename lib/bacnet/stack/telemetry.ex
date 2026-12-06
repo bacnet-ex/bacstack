@@ -952,8 +952,9 @@ defmodule BACnet.Stack.Telemetry do
 
     @doc """
     Executes telemetry for send error as `[:bacstack, :client, :send, :error]`.
-    Send errors are encountered for APDU too long (no segmentation) or
-    recipient device does not support segmentation.
+    Send errors are encountered for APDU too long (no segmentation),
+    recipient device does not support segmentation, or `SimpleACK`
+    during segmented receive.
 
     The arguments `destination`, `original_apdu`, `send_opts`, `reply_apdu` and
     `reason` are part of the event metadata.

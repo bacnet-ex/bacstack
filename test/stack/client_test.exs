@@ -656,7 +656,14 @@ defmodule BACnet.Stack.ClientTest do
       state = :sys.get_state(client)
       assert state.notification_receiver == [subscriber, name]
       assert [subscriber] == Map.keys(state.notification_recv_monitors)
-      assert {:monitors, [{:process, ^subscriber}]} = Process.info(client, :monitors)
+      assert {:monitors, monitors} = Process.info(client, :monitors)
+
+      assert Enum.sort(monitors) ==
+               Enum.sort(
+                 process: subscriber,
+                 process: state.segmentator,
+                 process: state.segments_store
+               )
 
       assert :ok = Client.subscribe(client, subscriber)
       assert :ok = Client.subscribe(client, name)

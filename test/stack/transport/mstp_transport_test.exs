@@ -16,7 +16,7 @@ defmodule BACnet.Stack.Transport.MstpTransportTest do
 
   test "reports protocol limits and validates destinations" do
     assert MstpTransport.bacnet_protocol() == :bacnet_mstp
-    assert MstpTransport.max_apdu_length() == 501
+    assert MstpTransport.max_apdu_length() == 480
     assert MstpTransport.max_npdu_length() == 501
     assert MstpTransport.max_ext_apdu_length() == 1476
     assert MstpTransport.max_ext_npdu_length() == 1497

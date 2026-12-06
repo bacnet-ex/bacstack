@@ -109,12 +109,20 @@ defmodule BACnet.Stack.ClientCoverageTest do
                  ]
              )
 
+    registry = :client_coverage_store_registry
+    store_name = {:via, Registry, {registry, :segments_store}}
+    segmentator_name = :client_coverage_segmentator
+
+    start_supervised!({Registry, keys: :unique, name: registry})
+    start_supervised!({SegmentsStore, name: store_name})
+    start_supervised!({Segmentator, name: segmentator_name})
+
     assert {:ok, _client} =
              Client.start_link(
                base ++
                  [
-                   segmentator: {__MODULE__, node()},
-                   segments_store: {:via, __MODULE__, :client_coverage_store}
+                   segmentator: {segmentator_name, node()},
+                   segments_store: store_name
                  ]
              )
 
@@ -412,6 +420,46 @@ defmodule BACnet.Stack.ClientCoverageTest do
     sync(client)
     deliver(client, @dest, ApduFactory.simple_ack(0), transport)
     assert {:ok, %APDU.SimpleACK{invoke_id: 0}} = Task.await(task)
+  end
+
+  test "segmentator down fails an outgoing segmented request and releases the invoke ID", %{
+    transport: transport,
+    opts: opts
+  } do
+    segmentator =
+      start_supervised!({Segmentator, apdu_timeout: 60_000, apdu_retries: 0}, restart: :temporary)
+
+    client = start_supervised!({Client, Keyword.put(opts, :segmentator, segmentator)})
+    request = %{long_confirmed_request() | sequence_number: 0, proposed_window_size: 4}
+
+    task =
+      Task.async(fn ->
+        Client.send(client, @dest, request,
+          max_apdu_length: 80,
+          max_segments: 16,
+          segmentation_supported: :segmented_both
+        )
+      end)
+
+    assert_receive {:fake_transport_send, @dest, segment, _opts}
+
+    assert {:incomplete, %{invoke_id: 0, sequence_number: 0, more_follows: true}} =
+             APDU.decode(segment)
+
+    assert %{segmented_role: :outgoing, timer: nil} =
+             :sys.get_state(client).apdu_timers[{@dest, nil, 0}]
+
+    Process.exit(segmentator, :kill)
+
+    assert {:ok, {:error, {:segmentator_down, :killed}}} = Task.yield(task, 1_000)
+    assert :sys.get_state(client).apdu_timers == %{}
+    refute_received {:fake_transport_send, @dest, _, _opts}
+
+    next_task = Task.async(fn -> Client.send(client, @dest, ApduFactory.read_property()) end)
+    assert_receive {:fake_transport_send, @dest, next_request, _opts}
+    assert {:ok, %APDU.ConfirmedServiceRequest{invoke_id: 0}} = APDU.decode(next_request)
+    deliver(client, @dest, ApduFactory.simple_ack(0), transport)
+    assert {:ok, %APDU.SimpleACK{invoke_id: 0}} = Task.await(next_task)
   end
 
   test "a request that cannot be segmented returns apdu_too_long and sends nothing", %{
@@ -1150,6 +1198,87 @@ defmodule BACnet.Stack.ClientCoverageTest do
     end
 
     assert {:ok, %APDU.ComplexACK{invoke_id: 0}} = Task.await(next_task)
+  end
+
+  test "a simple ack during reassembly aborts the segmented response and releases the invoke ID",
+       %{
+         client: client,
+         transport: transport,
+         store: store
+       } do
+    task = Task.async(fn -> Client.send(client, @dest, ApduFactory.read_property()) end)
+    assert_receive {:fake_transport_send, @dest, request, _opts}
+    assert {:ok, %APDU.ConfirmedServiceRequest{invoke_id: 0}} = APDU.decode(request)
+
+    send(client, incoming(transport, hd(segmented_complex_ack(0))))
+    assert_receive {:fake_transport_send, @dest, %APDU.SegmentACK{invoke_id: 0}, _opts}
+    assert map_size(:sys.get_state(store).sequences) == 1
+
+    deliver(client, @dest, ApduFactory.simple_ack(0), transport)
+
+    assert {:error, :invalid_apdu_in_this_state} = Task.await(task)
+
+    assert_receive {:fake_transport_send, @dest,
+                    %APDU.Abort{
+                      sent_by_server: false,
+                      invoke_id: 0,
+                      reason: :invalid_apdu_in_this_state
+                    }, _opts}
+
+    sync(client)
+    assert :sys.get_state(client).apdu_timers == %{}
+    assert :sys.get_state(store).sequences == %{}
+    refute_received {:fake_transport_send, @dest, _, _opts}
+
+    next_task = Task.async(fn -> Client.send(client, @dest, ApduFactory.read_property()) end)
+    assert_receive {:fake_transport_send, @dest, request, _opts}
+    assert {:ok, %APDU.ConfirmedServiceRequest{invoke_id: 0}} = APDU.decode(request)
+    deliver(client, @dest, ApduFactory.simple_ack(0), transport)
+    assert {:ok, %APDU.SimpleACK{invoke_id: 0}} = Task.await(next_task)
+  end
+
+  test "a separate store restart reports a local error and releases the invoke ID without retrying",
+       %{
+         transport: transport,
+         opts: opts
+       } do
+    store_name = :client_coverage_restarting_store
+    store_opts = [name: store_name, apdu_timeout: 60_000, apdu_retries: 1]
+
+    {:ok, supervisor} =
+      Supervisor.start_link([{SegmentsStore, store_opts}], strategy: :one_for_one)
+
+    store = GenServer.whereis(store_name)
+    {:ok, client} = Client.start_link(Keyword.put(opts, :segments_store, store_name))
+    request_key = {@dest, nil, 0}
+
+    task = Task.async(fn -> Client.send(client, @dest, ApduFactory.read_property()) end)
+    assert_receive {:fake_transport_send, @dest, request, _opts}
+    assert {:ok, %APDU.ConfirmedServiceRequest{invoke_id: 0}} = APDU.decode(request)
+    request_timer = :sys.get_state(client).apdu_timers[request_key].timer
+
+    send(client, incoming(transport, hd(segmented_complex_ack(0))))
+    assert_receive {:fake_transport_send, @dest, %APDU.SegmentACK{invoke_id: 0}, _opts}
+
+    assert %{timer: nil, response_endpoint: %SegmentationEndpoint{}} =
+             :sys.get_state(client).apdu_timers[request_key]
+
+    assert map_size(:sys.get_state(store).sequences) == 1
+    assert :ok = Supervisor.terminate_child(supervisor, SegmentsStore)
+    assert {:ok, restarted_store} = Supervisor.restart_child(supervisor, SegmentsStore)
+    assert restarted_store != store
+
+    assert {:ok, {:error, {:segments_store_down, :shutdown}}} = Task.yield(task, 1_000)
+
+    send(client, {:timeout, request_timer, {:apdu_timer, request_key}})
+    sync(client)
+    assert :sys.get_state(client).apdu_timers == %{}
+    refute_received {:fake_transport_send, @dest, ^request, _opts}
+
+    next_task = Task.async(fn -> Client.send(client, @dest, ApduFactory.read_property()) end)
+    assert_receive {:fake_transport_send, @dest, ^request, _opts}
+    deliver(client, @dest, ApduFactory.simple_ack(0), transport)
+    assert {:ok, %APDU.SimpleACK{invoke_id: 0}} = Task.await(next_task)
   end
 
   test "a synchronous store abort completes the pending segmented response", %{
