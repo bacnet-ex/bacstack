@@ -241,7 +241,7 @@ defmodule BACnet.Protocol.Services.Ack.ReadRangeAck do
   # The fallback treats each top-level tag as one item.
   defp validate_item_count(count, tags, _object_identifier, _property)
        when is_integer(count) and count > 0 do
-    if Enum.count_until(tags, fn _tag -> true end, count + 1) == count,
+    if Enum.count_until(tags, fn _tag -> true end, count + 1) >= count,
       do: :ok,
       else: {:error, :invalid_item_count}
   end

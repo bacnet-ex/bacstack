@@ -273,7 +273,7 @@ defmodule BACnet.Test.Protocol.Services.ReadRangeAckTest do
     assert {:error, :invalid_item_count} = ReadRangeAck.from_apdu(apdu)
   end
 
-  test "decoding ReadRangeAck rejects an item count of one with two primitive items" do
+  test "decoding ReadRangeAck accepts an item count of one with two primitive items (context unknown)" do
     apdu =
       read_range_apdu(
         tagged: {1, <<131>>, 1},
@@ -282,7 +282,7 @@ defmodule BACnet.Test.Protocol.Services.ReadRangeAckTest do
         constructed: {5, [unsigned_integer: 7, unsigned_integer: 8], 0}
       )
 
-    assert {:error, :invalid_item_count} = ReadRangeAck.from_apdu(apdu)
+    assert {:ok, %ReadRangeAck{}} = ReadRangeAck.from_apdu(apdu)
   end
 
   test "decoding ReadRangeAck rejects a zero item count with nonempty item data" do
@@ -807,10 +807,10 @@ defmodule BACnet.Test.Protocol.Services.ReadRangeAckTest do
              ReadRangeAck.to_apdu(%{@empty_ack | item_count: 2, item_data: items})
   end
 
-  test "encoding ReadRangeAck rejects an item count of one with two primitive items" do
+  test "encoding ReadRangeAck accepts an item count of one with two primitive items (context unknown)" do
     items = [Encoding.create!({:unsigned_integer, 7}), Encoding.create!({:unsigned_integer, 8})]
 
-    assert {:error, :invalid_item_count} =
+    assert {:ok, %ComplexACK{}} =
              ReadRangeAck.to_apdu(%{@empty_ack | item_count: 1, item_data: items})
   end
 
