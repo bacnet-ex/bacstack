@@ -115,19 +115,20 @@ defmodule BACnet.Protocol.BACnetTimestamp do
   @spec encode(t(), Keyword.t()) :: {:ok, ApplicationTags.encoding_list()} | {:error, term()}
   def encode(timestamp, opts \\ [])
 
-  def encode(%__MODULE__{type: :time} = timestamp, opts) do
-    with {:ok, value, _header} <- ApplicationTags.encode_value({:time, timestamp.time}, opts) do
+  def encode(%__MODULE__{type: :time, time: %BACnetTime{} = time} = _timestamp, opts) do
+    with {:ok, value, _header} <- ApplicationTags.encode_value({:time, time}, opts) do
       {:ok, [{:tagged, {0, value, byte_size(value)}}]}
     end
   end
 
-  def encode(%__MODULE__{type: :sequence_number} = timestamp, opts) do
+  def encode(%__MODULE__{type: :sequence_number, sequence_number: sn} = _timestamp, opts)
+      when is_integer(sn) do
     with nil <-
-           if(timestamp.sequence_number < 0 or timestamp.sequence_number > 65_535,
+           if(sn < 0 or sn > 65_535,
              do: {:error, :invalid_sequence_number}
            ),
          {:ok, value, _header} <-
-           ApplicationTags.encode_value({:unsigned_integer, timestamp.sequence_number}, opts) do
+           ApplicationTags.encode_value({:unsigned_integer, sn}, opts) do
       {:ok, [{:tagged, {1, value, byte_size(value)}}]}
     end
   end

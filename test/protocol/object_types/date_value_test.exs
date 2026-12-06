@@ -83,6 +83,9 @@ defmodule BACnet.Test.Protocol.ObjectTypes.DateValueTest do
           %{@earlier | month: :even},
           %{@earlier | day: :last}
         ] do
+      # Weekday gets validated, so we put in unspecified
+      pattern = put_in(pattern.weekday, :unspecified)
+
       assert {:error, {:value_failed_property_validation, :present_value}} =
                DateValue.create(10, "Service date", %{present_value: pattern})
 

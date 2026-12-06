@@ -280,8 +280,8 @@ defmodule BACnet.Protocol.DateRangeTest do
              })
   end
 
-  test "get date range (elixir) works with \"last day\" date" do
-    assert {:ok, inline_call(Date.range(~D[2023-05-31], ~D[2023-06-20]))} =
+  test "get date range (elixir) fails with \"last day\" date" do
+    assert {:error, :invalid_date_range} =
              DateRange.get_date_range(%DateRange{
                start_date: %BACnetDate{
                  year: 2023,
@@ -297,7 +297,7 @@ defmodule BACnet.Protocol.DateRangeTest do
                }
              })
 
-    assert {:ok, inline_call(Date.range(~D[2023-05-05], ~D[2023-05-31]))} =
+    assert {:error, :invalid_date_range} =
              DateRange.get_date_range(%DateRange{
                start_date: %BACnetDate{
                  year: 2023,
@@ -386,38 +386,6 @@ defmodule BACnet.Protocol.DateRangeTest do
                  year: 2023,
                  month: 5,
                  day: 20,
-                 weekday: 6
-               }
-             })
-
-    assert true ==
-             DateRange.valid?(%DateRange{
-               start_date: %BACnetDate{
-                 year: 2023,
-                 month: 4,
-                 day: :last,
-                 weekday: 5
-               },
-               end_date: %BACnetDate{
-                 year: 2023,
-                 month: 5,
-                 day: 30,
-                 weekday: 6
-               }
-             })
-
-    assert true ==
-             DateRange.valid?(%DateRange{
-               start_date: %BACnetDate{
-                 year: 2023,
-                 month: 5,
-                 day: 5,
-                 weekday: 5
-               },
-               end_date: %BACnetDate{
-                 year: 2023,
-                 month: 5,
-                 day: :last,
                  weekday: 6
                }
              })
@@ -609,6 +577,22 @@ defmodule BACnet.Protocol.DateRangeTest do
     assert false ==
              DateRange.valid?(%DateRange{
                start_date: %BACnetDate{
+                 year: 2023,
+                 month: 4,
+                 day: :last,
+                 weekday: 5
+               },
+               end_date: %BACnetDate{
+                 year: 2023,
+                 month: 5,
+                 day: 30,
+                 weekday: 6
+               }
+             })
+
+    assert false ==
+             DateRange.valid?(%DateRange{
+               start_date: %BACnetDate{
                  year: :unspecified,
                  month: 5,
                  day: 1,
@@ -713,8 +697,56 @@ defmodule BACnet.Protocol.DateRangeTest do
                end_date: %BACnetDate{
                  year: 2023,
                  month: 5,
+                 day: :last,
+                 weekday: 6
+               }
+             })
+
+    assert false ==
+             DateRange.valid?(%DateRange{
+               start_date: %BACnetDate{
+                 year: 2023,
+                 month: 4,
+                 day: 1,
+                 weekday: 5
+               },
+               end_date: %BACnetDate{
+                 year: 2023,
+                 month: 5,
                  day: 30,
                  weekday: :unspecified
+               }
+             })
+
+    assert false ==
+             DateRange.valid?(%DateRange{
+               start_date: %BACnetDate{
+                 year: 2023,
+                 month: 2,
+                 day: 31,
+                 weekday: :unspecified
+               },
+               end_date: %BACnetDate{
+                 year: 2023,
+                 month: 5,
+                 day: 30,
+                 weekday: :unspecified
+               }
+             })
+
+    assert false ==
+             DateRange.valid?(%DateRange{
+               start_date: %BACnetDate{
+                 year: 2023,
+                 month: 1,
+                 day: 28,
+                 weekday: 1
+               },
+               end_date: %BACnetDate{
+                 year: 2023,
+                 month: 2,
+                 day: 31,
+                 weekday: 1
                }
              })
   end

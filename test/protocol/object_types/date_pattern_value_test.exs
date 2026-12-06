@@ -143,7 +143,7 @@ defmodule BACnet.Test.Protocol.ObjectTypes.DatePatternValueTest do
     assert {:error, {:invalid_property_type, :priority_array}} =
              Lifecycle.execute(legacy, context(nil, :initialization))
 
-    fallback = %{@unspecified | weekday: 1}
+    fallback = @unspecified
     {:ok, configured} = write(high, :relinquish_default, fallback)
     {:ok, released} = write(configured, :present_value, nil, :property_write, 8)
     assert released.object.present_value == fallback

@@ -221,13 +221,10 @@ defmodule BACnet.Protocol.CalendarEntry do
   @doc """
   Validates an entry's date-matching semantics.
 
-  Unlike structural `valid?/1`, this enforces the CHOICE's unused fields being
-  nil and the range endpoint rules: each endpoint is fully unspecified or an
-  actual fully specified date, with start no later than end. Special date values
-  and partial wildcards belong in the date alternative, not range endpoints.
-  Endpoint weekdays do not affect range ordering - inconsistent endpoint weekdays
-  are accepted using their year/month/day (the local-matter policy of 20.2.12).
-
+  The unused CHOICE fields must be `nil`. A date range endpoint may be fully
+  unspecified or have a valid year, month, and day. An endpoint's weekday may
+  be unspecified. When present, it must agree with the date. When both endpoints
+  specify a date, the start must be on or before the end.
   """
   @spec valid_for_matching?(t()) :: boolean()
   def valid_for_matching?(entry) do
@@ -236,7 +233,7 @@ defmodule BACnet.Protocol.CalendarEntry do
         BACnetDate.valid?(date)
 
       %__MODULE__{type: :date_range, date: nil, date_range: %DateRange{} = range, week_n_day: nil} ->
-        valid_range?(range)
+        DateRange.valid?(range)
 
       %__MODULE__{type: :week_n_day, date: nil, date_range: nil, week_n_day: %WeekNDay{} = week} ->
         WeekNDay.valid?(week)
@@ -321,24 +318,6 @@ defmodule BACnet.Protocol.CalendarEntry do
 
   defp unspecified_date?(_date), do: false
 
-  @spec valid_endpoint?(term()) :: boolean()
-  defp valid_endpoint?(date)
-
-  defp valid_endpoint?(%BACnetDate{year: year, month: month, day: day} = date)
-       when is_integer(year) and is_integer(month) and is_integer(day) do
-    BACnetDate.valid?(date) and is_integer(date.weekday) and
-      match?({:ok, _date}, Date.new(year, month, day))
-  end
-
-  defp valid_endpoint?(date), do: unspecified_date?(date)
-
   @spec endpoint_date!(BACnetDate.t()) :: Date.t()
   defp endpoint_date!(date), do: Date.new!(date.year, date.month, date.day)
-
-  @spec valid_range?(DateRange.t()) :: boolean()
-  defp valid_range?(range) do
-    valid_endpoint?(range.start_date) and valid_endpoint?(range.end_date) and
-      (unspecified_date?(range.start_date) or unspecified_date?(range.end_date) or
-         Date.compare(endpoint_date!(range.start_date), endpoint_date!(range.end_date)) != :gt)
-  end
 end

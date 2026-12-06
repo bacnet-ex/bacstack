@@ -187,7 +187,7 @@ defmodule BACnet.Protocol.ApplicationTags do
   defguardp is_normal_closing_tag(opening_tag, closing_tag)
             when not is_extended_tag_number(opening_tag) and closing_tag - 1 == opening_tag
 
-  defguardp is_valid_undef(term) when term == :unspecified or term == 255
+  defguardp is_valid_undef(term) when term == :unspecified
   defguardp is_valid_undef2(term) when term == 255
 
   defguardp is_valid_date(year, month, day, weekday)

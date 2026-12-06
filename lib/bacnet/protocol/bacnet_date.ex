@@ -64,7 +64,7 @@ defmodule BACnet.Protocol.BACnetDate do
   Day overflow falls back to the end of the month:
 
   ```elixir
-  iex> feb30 = %BACnetDate{year: 2025, month: 2, day: 30, weekday: :unspecified}
+  iex> feb30 = %BACnetDate{year: :unspecified, month: 2, day: 30, weekday: :unspecified}
   iex> BACnetDate.to_date!(feb30, ~D[2025-01-01])
   ~D[2025-02-28]
   ```
@@ -125,6 +125,10 @@ defmodule BACnet.Protocol.BACnetDate do
   ]
   @enforce_keys @fields
   defstruct @fields
+
+  defguardp parity_with_weekday?(date)
+            when date.weekday in 1..7 and
+                   (date.month in [:even, :odd] or date.day in [:even, :odd])
 
   @doc """
   Compares two BACnet Date.
@@ -221,22 +225,49 @@ defmodule BACnet.Protocol.BACnetDate do
 
   If any of the fields are unspecified, the reference date (current UTC value) is used.
   In case of even or odd, either the current or the previous value of the reference date is used.
+
+  If `month` is set to `even` and year is not `unspecified` and the reference date contains
+  month 1 (january), then this function will return `{:error, :invalid_year_even_month_combination}`,
+  as it can not produce a previous even month for the reference date.
+  If the year is `unspecified` in that case, then month is set to `12` and year equals
+  reference date year minus one (december of previous year).
+
+  When an even/odd pattern also specifies a weekday, the resolved month is searched
+  for a day that satisfies both the day pattern and the weekday. The latest match
+  on or before the resolved day is preferred, followed by the first later match
+  in that month. If the month has no matching day, returns `{:error, :invalid_date}`.
   """
   @spec to_date(t(), Date.t()) :: {:ok, Date.t()} | {:error, term()}
   def to_date(%__MODULE__{} = date, ref_date \\ Date.utc_today()) do
-    month = get_month(date, ref_date)
-    day = get_day(date, ref_date, month)
-    year = get_year(date, ref_date)
+    if date.month == :even and ref_date.month == 1 and date.year == ref_date.year do
+      {:error, :invalid_year_even_month_combination}
+    else
+      month = get_month(date, ref_date)
+      day = get_day(date, ref_date, month)
+      year = get_year(date, ref_date)
 
-    edate =
-      with {:error, :invalid_date} <- Date.new(year, month, day) do
-        # Invalid date, probably due to calendar month "day overflow" - use end of month
-        {:ok, Date.end_of_month(Date.new!(year, month, 1))}
+      eyear =
+        if date.month == :even and ref_date.month == 1 and date.year == :unspecified do
+          year - 1
+        else
+          year
+        end
+
+      edate =
+        with {:error, :invalid_date} <- Date.new(eyear, month, day) do
+          # If the BACnetDate is already fully specific, then bubble up the error
+          # weekday can be ignored, as it is not used for the date calculation
+          if fully_specific?(%{date | weekday: 1}) do
+            {:error, :invalid_date}
+          else
+            # Invalid date, probably due to calendar month "day overflow" - use end of month
+            {:ok, Date.end_of_month(Date.new!(eyear, month, 1))}
+          end
+        end
+
+      with {:ok, edate} <- edate do
+        resolve_day(date, edate)
       end
-
-    with {:ok, edate} <- edate do
-      # Handle now even and odd days
-      {:ok, date_handle_even_odd(date, edate)}
     end
   end
 
@@ -245,19 +276,10 @@ defmodule BACnet.Protocol.BACnetDate do
   """
   @spec to_date!(t(), Date.t()) :: Date.t() | no_return()
   def to_date!(%__MODULE__{} = date, ref_date \\ Date.utc_today()) do
-    month = get_month(date, ref_date)
-    day = get_day(date, ref_date, month)
-    year = get_year(date, ref_date)
-
-    edate =
-      case Date.new(year, month, day) do
-        {:ok, date} -> date
-        # Invalid date, probably due to calendar month "day overflow" - use end of month
-        {:error, :invalid_date} -> Date.end_of_month(Date.new!(year, month, 1))
-      end
-
-    # Handle now even and odd days
-    date_handle_even_odd(date, edate)
+    case to_date(date, ref_date) do
+      {:ok, edt} -> edt
+      {:error, reason} -> raise "Can not convert BACnetDate to Date, reason: " <> inspect(reason)
+    end
   end
 
   @doc """
@@ -271,8 +293,9 @@ defmodule BACnet.Protocol.BACnetDate do
   @doc """
   Validates whether the given BACnet date is in form valid.
 
-  It only validates the struct is valid as per type specification,
-  it does not validate that the day matches the weekday.
+  It checks the field values and compares the weekday with the resolved date.
+  For even/odd patterns with a specified weekday, it checks the field values
+  independently of the current date.
   """
   @spec valid?(t()) :: boolean()
   def valid?(
@@ -281,13 +304,13 @@ defmodule BACnet.Protocol.BACnetDate do
           month: month,
           day: day,
           weekday: weekday
-        } = _t
+        } = t
       )
       when (year in 1900..2154 or year == :unspecified) and
              (month in 1..12 or month in [:unspecified, :even, :odd]) and
              (day in 1..31 or day in [:unspecified, :even, :odd, :last]) and
              (weekday in 1..7 or weekday == :unspecified),
-      do: true
+      do: valid_date?(t)
 
   def valid?(%__MODULE__{} = _t), do: false
 
@@ -316,17 +339,61 @@ defmodule BACnet.Protocol.BACnetDate do
   defp get_day(%__MODULE__{day: :odd}, %Date{} = utc_now, _month),
     do: utc_now.day
 
-  defp get_day(%__MODULE__{day: :last}, %Date{} = utc_now, month),
+  defp get_day(%__MODULE__{day: :last, year: :unspecified} = _dt, %Date{} = utc_now, month),
     do: Date.end_of_month(Date.new!(utc_now.year, month, 1)).day
+
+  defp get_day(%__MODULE__{day: :last} = dt, %Date{} = _utc_now, month),
+    do: Date.end_of_month(Date.new!(dt.year, month, 1)).day
 
   defp get_day(%__MODULE__{day: day}, _utc_now, _month), do: day
 
-  defp date_handle_even_odd(%__MODULE__{} = date, %Date{} = edate) do
-    if (date.day == :even and rem(edate.day, 2) != 0) or
-         (date.day == :odd and rem(edate.day, 2) == 0) do
-      Date.add(edate, -1)
-    else
-      edate
+  @spec resolve_day(t(), Date.t()) :: {:ok, Date.t()} | {:error, :invalid_date}
+  defp resolve_day(date, edate)
+
+  defp resolve_day(%__MODULE__{} = date, %Date{} = edate) when parity_with_weekday?(date) do
+    last_day = Date.days_in_month(edate)
+    previous_day = edate.day - Integer.mod(Date.day_of_week(edate) - date.weekday, 7)
+    matches_day? = &day_matches?(date.day, &1, last_day)
+
+    day =
+      Enum.find(previous_day..1//-7, matches_day?) ||
+        Enum.find((previous_day + 7)..last_day//7, matches_day?)
+
+    case day do
+      nil -> {:error, :invalid_date}
+      day -> {:ok, %{edate | day: day}}
     end
+  end
+
+  defp resolve_day(%__MODULE__{day: day}, %Date{} = edate) when day in [:even, :odd] do
+    if day_matches?(day, edate.day, Date.days_in_month(edate)) do
+      {:ok, edate}
+    else
+      {:ok, Date.add(edate, -1)}
+    end
+  end
+
+  defp resolve_day(%__MODULE__{}, %Date{} = edate), do: {:ok, edate}
+
+  @spec day_matches?(1..31 | :unspecified | :last | :even | :odd, integer(), pos_integer()) ::
+          boolean()
+  defp day_matches?(pattern, day, last_day)
+
+  defp day_matches?(:unspecified, _day, _last_day), do: true
+  defp day_matches?(:last, day, last_day), do: day == last_day
+  defp day_matches?(:even, day, _last_day), do: rem(day, 2) == 0
+  defp day_matches?(:odd, day, _last_day), do: rem(day, 2) == 1
+  defp day_matches?(expected, day, _last_day), do: expected == day
+
+  @spec valid_date?(t()) :: boolean()
+  defp valid_date?(%__MODULE__{} = date) when parity_with_weekday?(date), do: true
+
+  defp valid_date?(%__MODULE__{} = date) do
+    result =
+      with {:ok, dt} <- to_date(date) do
+        date.weekday == :unspecified or Date.day_of_week(dt) == date.weekday
+      end
+
+    result == true
   end
 end

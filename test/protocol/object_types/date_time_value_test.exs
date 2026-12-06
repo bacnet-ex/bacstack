@@ -94,6 +94,9 @@ defmodule BACnet.Test.Protocol.ObjectTypes.DateTimeValueTest do
           put_in(@earlier.date.day, :last),
           put_in(@earlier.time.hundredth, :unspecified)
         ] do
+      # Weekday gets validated, so we put in unspecified
+      pattern = put_in(pattern.date.weekday, :unspecified)
+
       assert {:error, {:value_failed_property_validation, :present_value}} =
                DateTimeValue.create(10, "Service deadline", %{present_value: pattern})
 

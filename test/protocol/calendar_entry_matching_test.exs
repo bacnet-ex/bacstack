@@ -19,6 +19,7 @@ defmodule BACnet.Protocol.CalendarEntryMatchingTest do
   test "every specified date component is an independent constraint" do
     date = ~D[2026-11-08]
     pattern = %BACnetDate{year: 2026, month: :odd, day: :even, weekday: 7}
+    assert BACnetDate.valid?(pattern)
     assert CalendarEntry.matches_date?(entry(:date, pattern), date)
 
     for {key, value} <- [year: 2025, month: :even, day: :odd, weekday: 1] do
@@ -169,7 +170,6 @@ defmodule BACnet.Protocol.CalendarEntryMatchingTest do
     invalid = [
       %{start | year: :unspecified},
       %{start | month: :odd},
-      %{start | weekday: :unspecified},
       %{start | day: :last},
       %{start | day: 30},
       %{start | day: 0}
@@ -186,11 +186,23 @@ defmodule BACnet.Protocol.CalendarEntryMatchingTest do
     refute CalendarEntry.matches_date?(reversed, ~D[2026-02-28])
   end
 
-  test "range endpoint weekday inconsistencies use the documented year/month/day policy" do
-    range = %DateRange{
-      start_date: %BACnetDate{year: 2026, month: 1, day: 1, weekday: 1},
-      end_date: %BACnetDate{year: 2026, month: 1, day: 2, weekday: 1}
-    }
+  test "range validation rejects a conflicting weekday on either endpoint" do
+    start = BACnetDate.from_date(~D[2026-01-01])
+    finish = BACnetDate.from_date(~D[2026-01-02])
+
+    wrong_start = %DateRange{start_date: %{start | weekday: 1}, end_date: finish}
+    wrong_end = %DateRange{start_date: start, end_date: %{finish | weekday: 2}}
+
+    refute CalendarEntry.valid_for_matching?(entry(:date_range, wrong_start))
+    refute CalendarEntry.matches_date?(entry(:date_range, wrong_start), ~D[2026-01-02])
+    refute CalendarEntry.valid_for_matching?(entry(:date_range, wrong_end))
+    refute CalendarEntry.matches_date?(entry(:date_range, wrong_end), ~D[2026-01-02])
+  end
+
+  test "range validation accepts concrete dates with unspecified weekdays" do
+    start = %{BACnetDate.from_date(~D[2026-01-01]) | weekday: :unspecified}
+    finish = %{BACnetDate.from_date(~D[2026-01-02]) | weekday: :unspecified}
+    range = %DateRange{start_date: start, end_date: finish}
 
     assert CalendarEntry.valid_for_matching?(entry(:date_range, range))
     assert CalendarEntry.matches_date?(entry(:date_range, range), ~D[2026-01-02])

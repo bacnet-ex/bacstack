@@ -65,8 +65,7 @@ defmodule BACnet.Protocol.DateRange do
   """
   @spec get_date_range(t()) :: {:ok, Date.Range.t()} | {:error, term()}
   def get_date_range(%__MODULE__{} = date_range) do
-    if date_specific_enough_for_date_range?(date_range.start_date) and
-         date_specific_enough_for_date_range?(date_range.end_date) do
+    if valid?(date_range) do
       with {:ok, start_date} <- BACnetDate.to_date(date_range.start_date),
            {:ok, end_date} <- BACnetDate.to_date(date_range.end_date) do
         {:ok, Date.range(start_date, end_date)}
@@ -118,7 +117,10 @@ defmodule BACnet.Protocol.DateRange do
   @doc """
   Validates whether the given BACnet date range is in form valid.
 
-  It only validates the struct is valid as per type specification.
+  Each endpoint (start or end) can be fully unspecified or identify an actual date by year,
+  month, and day. An endpoint's weekday may be unspecified. When present, it
+  must agree with the date. When both endpoints specify a date, the start must
+  be on or before the end.
   """
   @spec valid?(t()) :: boolean()
   def valid?(
@@ -139,7 +141,9 @@ defmodule BACnet.Protocol.DateRange do
     {any2, all2} = date_any_unspecified?(end_date)
 
     # ASHRAE 135-2012: A date may be unspecific or a specific date only
-    (not any1 and not any2 and BACnetDate.compare(start_date, end_date) != :gt) or
+    # The `match?/2` calls validate that the dates are indeed valid
+    (not any1 and not any2 and BACnetDate.valid?(start_date) and BACnetDate.valid?(end_date) and
+       BACnetDate.compare(start_date, end_date) != :gt) or
       (all1 and all2) or
       (all1 and not any2) or
       (all2 and not any1)
@@ -152,7 +156,8 @@ defmodule BACnet.Protocol.DateRange do
        }),
        do: {true, true}
 
-  for key <- @date_keys do
+  # Weekday does not matter for an otherwise fully specified date
+  for key <- @date_keys, key != :weekday do
     defp date_any_unspecified?(%BACnetDate{unquote(key) => :unspecified}), do: {true, false}
   end
 
@@ -160,16 +165,6 @@ defmodule BACnet.Protocol.DateRange do
   defp date_any_unspecified?(%BACnetDate{month: :even}), do: {true, false}
   defp date_any_unspecified?(%BACnetDate{day: :odd}), do: {true, false}
   defp date_any_unspecified?(%BACnetDate{day: :even}), do: {true, false}
+  defp date_any_unspecified?(%BACnetDate{day: :last}), do: {true, false}
   defp date_any_unspecified?(%BACnetDate{} = _date), do: {false, false}
-
-  defp date_specific_enough_for_date_range?(%BACnetDate{
-         year: year,
-         month: mon,
-         day: day,
-         weekday: _any
-       })
-       when is_integer(year) and is_integer(mon) and (is_integer(day) or day == :last),
-       do: true
-
-  defp date_specific_enough_for_date_range?(%BACnetDate{} = _date), do: false
 end

@@ -261,7 +261,7 @@ defmodule BACnet.Protocol.ObjectTypes.DateValue do
        do: true
 
   defp valid_date_value?(%BACnetDate{} = date) do
-    BACnetDate.valid?(date) and BACnetDate.specific?(date) and date.day != :last
+    BACnetDate.valid?(date) and BACnetDate.fully_specific?(date)
   end
 
   defp valid_date_value?(_other), do: false

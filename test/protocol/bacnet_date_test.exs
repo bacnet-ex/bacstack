@@ -93,21 +93,42 @@ defmodule BACnet.Protocol.BACnetDateTest do
         dt2
       end
 
-    assert {:ok, ^dt2} = BACnetDate.to_date(%{bdt | month: :even})
+    assert {:ok, ^dt2} = BACnetDate.to_date(%{bdt | month: :even, weekday: :unspecified})
   end
 
   test "to date even month - fixed date" do
     dt = ~D[2023-03-31]
     bdt = BACnetDate.from_date(dt)
 
-    assert {:ok, ~D[2023-02-28]} = BACnetDate.to_date(%{bdt | month: :even}, dt)
+    assert {:ok, ~D[2023-02-28]} =
+             BACnetDate.to_date(%{bdt | month: :even, weekday: :unspecified}, dt)
   end
 
   test "to date even month - fixed date leap day" do
     dt = ~D[2020-03-31]
     bdt = BACnetDate.from_date(dt)
 
-    assert {:ok, ~D[2020-02-29]} = BACnetDate.to_date(%{bdt | month: :even}, dt)
+    assert {:ok, ~D[2020-02-29]} =
+             BACnetDate.to_date(%{bdt | month: :even, weekday: :unspecified}, dt)
+  end
+
+  test "to date even month - fixed date unspecified year previous month" do
+    dt = ~D[2023-01-28]
+    bdt = BACnetDate.from_date(dt)
+
+    assert {:ok, ~D[2022-12-28]} =
+             BACnetDate.to_date(
+               %{bdt | year: :unspecified, month: :even, weekday: :unspecified},
+               dt
+             )
+  end
+
+  test "to date even month - fixed date fixed year previous month" do
+    dt = ~D[2023-01-28]
+    bdt = BACnetDate.from_date(dt)
+
+    assert {:error, :invalid_year_even_month_combination} =
+             BACnetDate.to_date(%{bdt | month: :even, weekday: :unspecified}, dt)
   end
 
   test "to date odd month" do
@@ -130,21 +151,23 @@ defmodule BACnet.Protocol.BACnetDateTest do
         dt2
       end
 
-    assert {:ok, ^dt2} = BACnetDate.to_date(%{bdt | month: :odd})
+    assert {:ok, ^dt2} = BACnetDate.to_date(%{bdt | month: :odd, weekday: :unspecified})
   end
 
   test "to date odd month - fixed date" do
     dt = ~D[2023-03-31]
     bdt = BACnetDate.from_date(dt)
 
-    assert {:ok, ~D[2023-03-31]} = BACnetDate.to_date(%{bdt | month: :odd}, dt)
+    assert {:ok, ~D[2023-03-31]} =
+             BACnetDate.to_date(%{bdt | month: :odd, weekday: :unspecified}, dt)
   end
 
   test "to date odd month - fixed date leap day" do
     dt = ~D[2020-03-31]
     bdt = BACnetDate.from_date(dt)
 
-    assert {:ok, ~D[2020-03-31]} = BACnetDate.to_date(%{bdt | month: :odd}, dt)
+    assert {:ok, ~D[2020-03-31]} =
+             BACnetDate.to_date(%{bdt | month: :odd, weekday: :unspecified}, dt)
   end
 
   test "to date unspecified day" do
@@ -159,7 +182,7 @@ defmodule BACnet.Protocol.BACnetDateTest do
     bdt = BACnetDate.from_date(dt)
 
     assert {:ok, if(rem(dt.day, 2) == 0, do: dt, else: Date.add(dt, -1))} ==
-             BACnetDate.to_date(%{bdt | day: :even})
+             BACnetDate.to_date(%{bdt | day: :even, weekday: :unspecified})
   end
 
   test "to date even day - fixed date" do
@@ -167,7 +190,7 @@ defmodule BACnet.Protocol.BACnetDateTest do
     bdt = BACnetDate.from_date(dt)
 
     assert {:ok, ~D[2023-03-30]} ==
-             BACnetDate.to_date(%{bdt | day: :even}, dt)
+             BACnetDate.to_date(%{bdt | day: :even, weekday: :unspecified}, dt)
   end
 
   test "to date odd day" do
@@ -175,7 +198,7 @@ defmodule BACnet.Protocol.BACnetDateTest do
     bdt = BACnetDate.from_date(dt)
 
     assert {:ok, if(rem(dt.day, 2) == 1, do: dt, else: Date.add(dt, -1))} ==
-             BACnetDate.to_date(%{bdt | day: :odd})
+             BACnetDate.to_date(%{bdt | day: :odd, weekday: :unspecified})
   end
 
   test "to date odd day - fixed date" do
@@ -183,7 +206,7 @@ defmodule BACnet.Protocol.BACnetDateTest do
     bdt = BACnetDate.from_date(dt)
 
     assert {:ok, ~D[2023-03-31]} ==
-             BACnetDate.to_date(%{bdt | day: :odd}, dt)
+             BACnetDate.to_date(%{bdt | day: :odd, weekday: :unspecified}, dt)
   end
 
   test "to date last day" do
@@ -192,6 +215,14 @@ defmodule BACnet.Protocol.BACnetDateTest do
     bdt = BACnetDate.from_date(dt)
 
     assert {:ok, ^dtl} = BACnetDate.to_date(%{bdt | day: :last})
+  end
+
+  test "to date last day with different reference year" do
+    dt = Date.new!(2024, 2, 1)
+    dtl = Date.end_of_month(dt)
+    bdt = BACnetDate.from_date(dt)
+
+    assert {:ok, ^dtl} = BACnetDate.to_date(%{bdt | day: :last}, Date.new!(2025, 2, 1))
   end
 
   test "to date last day - fixed date" do
@@ -208,11 +239,55 @@ defmodule BACnet.Protocol.BACnetDateTest do
     assert {:ok, Date.end_of_month(dt)} == BACnetDate.to_date(%{bdt | day: :last}, dt)
   end
 
+  test "to date last day - unspecified year" do
+    dt = ~D[2023-02-27]
+    bdt = BACnetDate.from_date(dt)
+
+    assert {:ok, Date.end_of_month(dt)} ==
+             BACnetDate.to_date(%{bdt | year: :unspecified, day: :last}, dt)
+  end
+
   test "to date unspecified weekday" do
     dt = Date.utc_today()
     bdt = BACnetDate.from_date(dt)
 
     assert {:ok, ^dt} = BACnetDate.to_date(%{bdt | weekday: :unspecified})
+  end
+
+  test "to date invalid date bubbles up error" do
+    assert {:error, :invalid_date} =
+             BACnetDate.to_date(%BACnetDate{year: 2025, month: 2, day: 31, weekday: 5})
+
+    assert {:error, :invalid_date} =
+             BACnetDate.to_date(%BACnetDate{year: 2025, month: 2, day: 31, weekday: :unspecified})
+  end
+
+  test "to date odd month and even day with specific weekday" do
+    date = ~D[2026-11-08]
+    pattern = %BACnetDate{year: 2026, month: :odd, day: :even, weekday: 7}
+
+    assert {:ok, ^date} = BACnetDate.to_date(pattern, ~D[2026-12-11])
+  end
+
+  test "to date even month and odd day with specific weekday" do
+    date = ~D[2026-10-01]
+    pattern = %BACnetDate{year: 2026, month: :even, day: :odd, weekday: 4}
+
+    assert {:ok, ^date} = BACnetDate.to_date(pattern, ~D[2026-11-10])
+    assert {:ok, ~D[2026-10-08]} = BACnetDate.to_date(%{pattern | day: :even}, ~D[2026-11-10])
+  end
+
+  test "to date finds a later matching weekday when there is no earlier match in the month" do
+    pattern = %BACnetDate{year: 2026, month: :odd, day: :even, weekday: 7}
+
+    assert {:ok, ~D[2026-11-08]} = BACnetDate.to_date(pattern, ~D[2026-12-01])
+  end
+
+  test "to date keeps the specified day when resolving an even month and weekday" do
+    pattern = %BACnetDate{year: 2026, month: :even, day: 8, weekday: 4}
+
+    assert {:ok, ~D[2026-10-08]} = BACnetDate.to_date(pattern, ~D[2026-11-10])
+    assert {:error, :invalid_date} = BACnetDate.to_date(%{pattern | day: 9}, ~D[2026-11-10])
   end
 
   test "to date!" do
@@ -256,21 +331,21 @@ defmodule BACnet.Protocol.BACnetDateTest do
         dt2
       end
 
-    assert ^dt2 = BACnetDate.to_date!(%{bdt | month: :even})
+    assert ^dt2 = BACnetDate.to_date!(%{bdt | month: :even, weekday: :unspecified})
   end
 
   test "to date! even month - fixed date" do
     dt = ~D[2023-03-31]
     bdt = BACnetDate.from_date(dt)
 
-    assert ~D[2023-02-28] = BACnetDate.to_date!(%{bdt | month: :even}, dt)
+    assert ~D[2023-02-28] = BACnetDate.to_date!(%{bdt | month: :even, weekday: :unspecified}, dt)
   end
 
   test "to date! even month - fixed date leap day" do
     dt = ~D[2020-03-31]
     bdt = BACnetDate.from_date(dt)
 
-    assert ~D[2020-02-29] = BACnetDate.to_date!(%{bdt | month: :even}, dt)
+    assert ~D[2020-02-29] = BACnetDate.to_date!(%{bdt | month: :even, weekday: :unspecified}, dt)
   end
 
   test "to date! odd month" do
@@ -293,21 +368,21 @@ defmodule BACnet.Protocol.BACnetDateTest do
         dt2
       end
 
-    assert ^dt2 = BACnetDate.to_date!(%{bdt | month: :odd})
+    assert ^dt2 = BACnetDate.to_date!(%{bdt | month: :odd, weekday: :unspecified})
   end
 
   test "to date! odd month - fixed date" do
     dt = ~D[2023-03-31]
     bdt = BACnetDate.from_date(dt)
 
-    assert ~D[2023-03-31] = BACnetDate.to_date!(%{bdt | month: :odd}, dt)
+    assert ~D[2023-03-31] = BACnetDate.to_date!(%{bdt | month: :odd, weekday: :unspecified}, dt)
   end
 
   test "to date! odd month - fixed date leap day" do
     dt = ~D[2020-03-31]
     bdt = BACnetDate.from_date(dt)
 
-    assert ~D[2020-03-31] = BACnetDate.to_date!(%{bdt | month: :odd}, dt)
+    assert ~D[2020-03-31] = BACnetDate.to_date!(%{bdt | month: :odd, weekday: :unspecified}, dt)
   end
 
   test "to date! unspecified day" do
@@ -322,7 +397,7 @@ defmodule BACnet.Protocol.BACnetDateTest do
     bdt = BACnetDate.from_date(dt)
 
     assert if(rem(dt.day, 2) == 0, do: dt, else: Date.add(dt, -1)) ==
-             BACnetDate.to_date!(%{bdt | day: :even})
+             BACnetDate.to_date!(%{bdt | day: :even, weekday: :unspecified})
   end
 
   test "to date! even day - fixed date" do
@@ -330,7 +405,7 @@ defmodule BACnet.Protocol.BACnetDateTest do
     bdt = BACnetDate.from_date(dt)
 
     assert ~D[2023-03-30] ==
-             BACnetDate.to_date!(%{bdt | day: :even}, dt)
+             BACnetDate.to_date!(%{bdt | day: :even, weekday: :unspecified}, dt)
   end
 
   test "to date! odd day" do
@@ -338,7 +413,7 @@ defmodule BACnet.Protocol.BACnetDateTest do
     bdt = BACnetDate.from_date(dt)
 
     assert if(rem(dt.day, 2) == 1, do: dt, else: Date.add(dt, -1)) ==
-             BACnetDate.to_date!(%{bdt | day: :odd})
+             BACnetDate.to_date!(%{bdt | day: :odd, weekday: :unspecified})
   end
 
   test "to date! odd day - fixed date" do
@@ -346,7 +421,7 @@ defmodule BACnet.Protocol.BACnetDateTest do
     bdt = BACnetDate.from_date(dt)
 
     assert ~D[2023-03-31] ==
-             BACnetDate.to_date!(%{bdt | day: :odd}, dt)
+             BACnetDate.to_date!(%{bdt | day: :odd, weekday: :unspecified}, dt)
   end
 
   test "to date! last day" do
@@ -427,12 +502,12 @@ defmodule BACnet.Protocol.BACnetDateTest do
     assert true == BACnetDate.valid?(base_date)
     assert true == BACnetDate.valid?(%{base_date | year: :unspecified})
     assert true == BACnetDate.valid?(%{base_date | month: :unspecified})
-    assert true == BACnetDate.valid?(%{base_date | month: :even})
-    assert true == BACnetDate.valid?(%{base_date | month: :odd})
+    assert true == BACnetDate.valid?(%{base_date | month: :even, weekday: :unspecified})
+    assert true == BACnetDate.valid?(%{base_date | month: :odd, weekday: :unspecified})
     assert true == BACnetDate.valid?(%{base_date | day: :unspecified})
-    assert true == BACnetDate.valid?(%{base_date | day: :even})
-    assert true == BACnetDate.valid?(%{base_date | day: :odd})
-    assert true == BACnetDate.valid?(%{base_date | day: :last})
+    assert true == BACnetDate.valid?(%{base_date | day: :even, weekday: :unspecified})
+    assert true == BACnetDate.valid?(%{base_date | day: :odd, weekday: :unspecified})
+    assert true == BACnetDate.valid?(%{base_date | day: :last, weekday: :unspecified})
     assert true == BACnetDate.valid?(%{base_date | weekday: :unspecified})
     assert true == BACnetDate.valid?(BACnetDate.from_date(Date.utc_today()))
   end
@@ -459,5 +534,7 @@ defmodule BACnet.Protocol.BACnetDateTest do
                day: :odd,
                weekday: :odd
              })
+
+    assert false == BACnetDate.valid?(%BACnetDate{year: 2026, month: 12, day: 6, weekday: 1})
   end
 end

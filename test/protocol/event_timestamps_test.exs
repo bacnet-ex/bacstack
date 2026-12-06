@@ -200,12 +200,12 @@ defmodule BACnet.Protocol.EventTimestampsTest do
   end
 
   test "encode invalid timestamps" do
-    assert {:error, :invalid_value} =
+    assert {:error, :invalid_sequence_number} =
              EventTimestamps.encode(%EventTimestamps{
                to_offnormal: %BACnetTimestamp{
                  type: :sequence_number,
                  time: nil,
-                 sequence_number: 5.0,
+                 sequence_number: 65_536,
                  datetime: nil
                },
                to_fault: %BACnetTimestamp{
