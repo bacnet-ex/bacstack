@@ -3,10 +3,8 @@ defmodule BACnet.Protocol.Services.Ack.AtomicWriteFileAck do
   The Atomic Write File Acknowledgment is the response to a successful Atomic
   Write File service request.
 
-  It returns the file position (in octets for stream access, or record count
-  for record access) at which the next write should begin if the client wishes
-  to continue writing the file in subsequent requests. This allows clients to
-  reliably resume or append to files even after partial writes.
+  It returns the actual start position of the completed write, either as an
+  octet offset for stream access or as a starting record for record access.
   """
 
   alias BACnet.Protocol.APDU.ComplexACK
@@ -16,7 +14,7 @@ defmodule BACnet.Protocol.Services.Ack.AtomicWriteFileAck do
   require Constants
 
   @typedoc """
-  The response to an Atomic Write File request, indicating the new file position.
+  The response to an Atomic Write File request, indicating where the write began.
   """
   @type t :: %__MODULE__{
           stream_access: boolean(),

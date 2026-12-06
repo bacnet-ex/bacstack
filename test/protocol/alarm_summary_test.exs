@@ -71,13 +71,34 @@ defmodule BACnet.Protocol.AlarmSummaryTest do
              ])
   end
 
-  test "decode invalid alarm summary unknown alarm state" do
-    assert {:error, {:unknown_state, 255}} =
+  test "decode invalid alarm summary with an alarm state above Unsigned16" do
+    assert {:error, {:unknown_state, 65_536}} =
+             AlarmSummary.parse([
+               {:object_identifier, %ObjectIdentifier{type: :analog_input, instance: 1}},
+               {:enumerated, 65_536},
+               {:bitstring, {false, false, true}}
+             ])
+  end
+
+  test "decode alarm summary with a proprietary alarm state" do
+    assert {:ok, {%AlarmSummary{alarm_state: 255}, []}} =
              AlarmSummary.parse([
                {:object_identifier, %ObjectIdentifier{type: :analog_input, instance: 1}},
                {:enumerated, 255},
                {:bitstring, {false, false, true}}
              ])
+  end
+
+  test "alarm summary preserves an unassigned alarm state within Unsigned16" do
+    tags = [
+      {:object_identifier, %ObjectIdentifier{type: :analog_input, instance: 1}},
+      {:enumerated, 63},
+      {:bitstring, {false, false, true}}
+    ]
+
+    assert {:ok, {%AlarmSummary{alarm_state: 63} = summary, []}} = AlarmSummary.parse(tags)
+    assert AlarmSummary.valid?(summary)
+    assert {:ok, ^tags} = AlarmSummary.encode(summary)
   end
 
   test "encode alarm summary" do
@@ -90,6 +111,24 @@ defmodule BACnet.Protocol.AlarmSummaryTest do
              AlarmSummary.encode(%AlarmSummary{
                object_identifier: %ObjectIdentifier{type: :analog_input, instance: 1},
                alarm_state: :normal,
+               acknowledged_transitions: %EventTransitionBits{
+                 to_offnormal: true,
+                 to_fault: true,
+                 to_normal: false
+               }
+             })
+  end
+
+  test "encode alarm summary with a proprietary alarm state" do
+    assert {:ok,
+            [
+              {:object_identifier, %ObjectIdentifier{type: :analog_input, instance: 1}},
+              {:enumerated, 255},
+              {:bitstring, {true, true, false}}
+            ]} =
+             AlarmSummary.encode(%AlarmSummary{
+               object_identifier: %ObjectIdentifier{type: :analog_input, instance: 1},
+               alarm_state: 255,
                acknowledged_transitions: %EventTransitionBits{
                  to_offnormal: true,
                  to_fault: true,
@@ -150,7 +189,7 @@ defmodule BACnet.Protocol.AlarmSummaryTest do
     assert false ==
              AlarmSummary.valid?(%AlarmSummary{
                object_identifier: %ObjectIdentifier{type: :analog_input, instance: 1},
-               alarm_state: 523,
+               alarm_state: 65_536,
                acknowledged_transitions: %EventTransitionBits{
                  to_offnormal: false,
                  to_fault: true,

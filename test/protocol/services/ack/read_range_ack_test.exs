@@ -248,6 +248,55 @@ defmodule BACnet.Test.Protocol.Services.ReadRangeAckTest do
     assert {:error, :invalid_result_flags} = ReadRangeAck.from_apdu(apdu)
   end
 
+  test "decoding ReadRangeAck rejects a property array index of zero" do
+    apdu =
+      read_range_apdu(
+        tagged: {1, <<131>>, 1},
+        tagged: {2, <<0>>, 1},
+        tagged: {3, <<5, 192>>, 2},
+        tagged: {4, <<0>>, 1},
+        constructed: {5, [], 0}
+      )
+
+    assert {:error, :invalid_array_index} = ReadRangeAck.from_apdu(apdu)
+  end
+
+  test "decoding ReadRangeAck rejects an item count of two with one primitive item" do
+    apdu =
+      read_range_apdu(
+        tagged: {1, <<131>>, 1},
+        tagged: {3, <<5, 192>>, 2},
+        tagged: {4, <<2>>, 1},
+        constructed: {5, [unsigned_integer: 7], 0}
+      )
+
+    assert {:error, :invalid_item_count} = ReadRangeAck.from_apdu(apdu)
+  end
+
+  test "decoding ReadRangeAck rejects an item count of one with two primitive items" do
+    apdu =
+      read_range_apdu(
+        tagged: {1, <<131>>, 1},
+        tagged: {3, <<5, 192>>, 2},
+        tagged: {4, <<1>>, 1},
+        constructed: {5, [unsigned_integer: 7, unsigned_integer: 8], 0}
+      )
+
+    assert {:error, :invalid_item_count} = ReadRangeAck.from_apdu(apdu)
+  end
+
+  test "decoding ReadRangeAck rejects a zero item count with nonempty item data" do
+    apdu =
+      read_range_apdu(
+        tagged: {1, <<131>>, 1},
+        tagged: {3, <<5, 192>>, 2},
+        tagged: {4, <<0>>, 1},
+        constructed: {5, [unsigned_integer: 7], 0}
+      )
+
+    assert {:error, :invalid_item_count} = ReadRangeAck.from_apdu(apdu)
+  end
+
   test "decoding ReadRangeAck rejects a first sequence number with zero items" do
     apdu =
       read_range_apdu(
@@ -746,6 +795,31 @@ defmodule BACnet.Test.Protocol.Services.ReadRangeAckTest do
              )
   end
 
+  test "encoding ReadRangeAck rejects a property array index of zero" do
+    assert {:error, :invalid_array_index} =
+             ReadRangeAck.to_apdu(%{@empty_ack | property_array_index: 0})
+  end
+
+  test "encoding ReadRangeAck rejects an item count of two with one primitive item" do
+    items = [Encoding.create!({:unsigned_integer, 7})]
+
+    assert {:error, :invalid_item_count} =
+             ReadRangeAck.to_apdu(%{@empty_ack | item_count: 2, item_data: items})
+  end
+
+  test "encoding ReadRangeAck rejects an item count of one with two primitive items" do
+    items = [Encoding.create!({:unsigned_integer, 7}), Encoding.create!({:unsigned_integer, 8})]
+
+    assert {:error, :invalid_item_count} =
+             ReadRangeAck.to_apdu(%{@empty_ack | item_count: 1, item_data: items})
+  end
+
+  test "encoding ReadRangeAck rejects a zero item count with nonempty item data" do
+    items = [Encoding.create!({:unsigned_integer, 7})]
+
+    assert {:error, :invalid_item_count} = ReadRangeAck.to_apdu(%{@empty_ack | item_data: items})
+  end
+
   test "encoding ReadRangeAck rejects a first sequence number with zero items" do
     assert {:error, :invalid_first_sequence_number_value} =
              ReadRangeAck.to_apdu(%{@empty_ack | first_sequence_number: 79_201})
@@ -764,6 +838,21 @@ defmodule BACnet.Test.Protocol.Services.ReadRangeAckTest do
   test "encoding ReadRangeAck rejects the OPTIONAL property identifier" do
     assert {:error, :invalid_property_identifier} =
              ReadRangeAck.to_apdu(%{@empty_ack | property_identifier: :optional})
+  end
+
+  test "encoding ReadRangeAck rejects the numeric ALL property identifier" do
+    assert {:error, :invalid_property_identifier} =
+             ReadRangeAck.to_apdu(%{@empty_ack | property_identifier: 8})
+  end
+
+  test "encoding ReadRangeAck rejects the numeric REQUIRED property identifier" do
+    assert {:error, :invalid_property_identifier} =
+             ReadRangeAck.to_apdu(%{@empty_ack | property_identifier: 105})
+  end
+
+  test "encoding ReadRangeAck rejects the numeric OPTIONAL property identifier" do
+    assert {:error, :invalid_property_identifier} =
+             ReadRangeAck.to_apdu(%{@empty_ack | property_identifier: 80})
   end
 
   test "ReadRangeAck with 0 primitive items survives a wire round trip" do

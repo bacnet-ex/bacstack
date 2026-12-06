@@ -125,6 +125,12 @@ defmodule BACnet.Protocol.Services.ReadRange do
                   :read_range
                 )
 
+  @disallowed_properties [:all, :required, :optional]
+  @disallowed_property_ids Enum.map(
+                             @disallowed_properties,
+                             &Constants.by_name!(:property_identifier, &1)
+                           )
+
   # Checks whether the argument is a valid count (INTEGER16 and not zero)
   defguardp is_valid_count(range)
             when is_integer(range) and range != 0 and range in -32_768..32_767
@@ -162,7 +168,7 @@ defmodule BACnet.Protocol.Services.ReadRange do
            pattern_extract_tags(rest, {:tagged, {1, _t, _l}}, :enumerated, false),
          prop_identifier = Constants.by_value(:property_identifier, property, property),
          :ok <-
-           (if prop_identifier in [:all, :required, :optional] do
+           (if property in @disallowed_property_ids do
               {:error, :invalid_property_identifier}
             else
               :ok
@@ -199,7 +205,8 @@ defmodule BACnet.Protocol.Services.ReadRange do
           | {:error, term()}
   def to_apdu(%__MODULE__{} = service, request_data) do
     with :ok <-
-           (if service.property_identifier in [:all, :required, :optional] do
+           (if service.property_identifier in @disallowed_properties or
+                 service.property_identifier in @disallowed_property_ids do
               {:error, :invalid_property_identifier}
             else
               :ok

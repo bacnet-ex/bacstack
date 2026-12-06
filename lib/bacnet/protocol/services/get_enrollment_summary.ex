@@ -56,8 +56,8 @@ defmodule BACnet.Protocol.Services.GetEnrollmentSummary do
           acknowledgment_filter: :all | :acked | :not_acked,
           enrollment_filter:
             {process_identifier :: ApplicationTags.unsigned32(), Recipient.t()} | nil,
-          event_state_filter: Constants.event_state() | nil,
-          event_type_filter: Constants.event_type() | nil,
+          event_state_filter: :offnormal | :fault | :normal | :all | :active | nil,
+          event_type_filter: Constants.event_type() | non_neg_integer() | nil,
           priority_filter:
             {min :: ApplicationTags.unsigned8(), max :: ApplicationTags.unsigned8()} | nil,
           notification_class_filter: non_neg_integer() | nil
@@ -78,6 +78,11 @@ defmodule BACnet.Protocol.Services.GetEnrollmentSummary do
                   :confirmed_service_choice,
                   :get_enrollment_summary
                 )
+
+  @acknowledgment_filters [:all, :acked, :not_acked]
+  @event_state_filters [:offnormal, :fault, :normal, :all, :active]
+
+  defguardp valid_priority_filter(min, max) when min in 0..255 and max in 0..255
 
   @doc """
   Get the service name atom.
@@ -108,12 +113,7 @@ defmodule BACnet.Protocol.Services.GetEnrollmentSummary do
              :enumerated,
              false
            ),
-         ack_filter <-
-           (case ack_filter_raw do
-              0 -> :all
-              1 -> :acked
-              2 -> :not_acked
-            end),
+         {:ok, ack_filter} <- Enum.fetch(@acknowledgment_filters, ack_filter_raw),
          {:ok, recipient_process_raw, rest} <-
            pattern_extract_tags(rest, {:constructed, {1, _t, _l}}, nil, true),
          {:ok, recipient_process} <-
@@ -143,28 +143,14 @@ defmodule BACnet.Protocol.Services.GetEnrollmentSummary do
             end),
          {:ok, event_state, rest} <-
            pattern_extract_tags(rest, {:tagged, {2, _t, _l}}, :enumerated, true),
-         {:ok, event_state_c} <-
-           (if event_state do
-              Constants.by_value_with_reason(
-                :event_state,
-                event_state,
-                {:unknown_event_state, event_state}
-              )
-            else
-              {:ok, nil}
-            end),
+         {:ok, event_state_c} <- decode_event_state_filter(event_state),
          {:ok, event_type, rest} <-
-           pattern_extract_tags(rest, {:tagged, {3, _t, _l}}, :unsigned_integer, true),
-         {:ok, event_type_c} <-
-           (if event_type do
-              Constants.by_value_with_reason(
-                :event_type,
-                event_type,
-                {:unknown_event_type, event_type}
-              )
-            else
-              {:ok, nil}
-            end),
+           pattern_extract_tags(rest, {:tagged, {3, _t, _l}}, :enumerated, true),
+         :ok <-
+           if(is_nil(event_type) or ApplicationTags.valid_uint?(event_type, 16),
+             do: :ok,
+             else: {:error, {:unknown_event_type, event_type}}
+           ),
          {:ok, priority_raw, rest} <-
            pattern_extract_tags(rest, {:constructed, {4, _t, _l}}, nil, true),
          {:ok, priority} <-
@@ -183,7 +169,13 @@ defmodule BACnet.Protocol.Services.GetEnrollmentSummary do
                        ApplicationTags.unfold_to_type(:unsigned_integer, min),
                      {:ok, {:unsigned_integer, max_prio}} <-
                        ApplicationTags.unfold_to_type(:unsigned_integer, max),
-                     do: {:ok, {min_prio, max_prio}}
+                     :ok <-
+                       if(valid_priority_filter(min_prio, max_prio),
+                         do: :ok,
+                         else: {:error, :invalid_priority_param}
+                       ) do
+                  {:ok, {min_prio, max_prio}}
+                end
 
               _else ->
                 {:error, :invalid_priority_param}
@@ -194,13 +186,14 @@ defmodule BACnet.Protocol.Services.GetEnrollmentSummary do
         acknowledgment_filter: ack_filter,
         enrollment_filter: recipient_process,
         event_state_filter: event_state_c,
-        event_type_filter: event_type_c,
+        event_type_filter: Constants.by_value(:event_type, event_type, event_type),
         priority_filter: priority,
         notification_class_filter: notification_class
       }
 
       {:ok, enroll}
     else
+      :error -> {:error, :invalid_acknowledgment_filter}
       {:error, :missing_pattern} -> {:error, :invalid_request_parameters}
       {:error, _err} = err -> err
     end
@@ -219,47 +212,28 @@ defmodule BACnet.Protocol.Services.GetEnrollmentSummary do
           {:ok, Protocol.APDU.ConfirmedServiceRequest.t()}
           | {:error, term()}
   def to_apdu(%__MODULE__{} = service, request_data) do
-    ack_filter_num =
-      case service.acknowledgment_filter do
-        :all -> 0
-        :acked -> 1
-        :not_acked -> 2
-      end
-
-    with {:ok, ack_filter, _header} <-
+    with ack_filter_num when is_integer(ack_filter_num) <-
+           Enum.find_index(@acknowledgment_filters, &(&1 == service.acknowledgment_filter)),
+         {:ok, ack_filter, _header} <-
            ApplicationTags.encode_value({:enumerated, ack_filter_num}),
          {:ok, recipient_process} <- encode_recipient_process(service),
-         {:ok, event_state} <-
-           (case service.event_state_filter do
-              nil ->
-                {:ok, nil}
-
-              _term ->
-                with {:ok, event_state_c} <-
-                       Constants.by_name_with_reason(
-                         :event_state,
-                         service.event_state_filter,
-                         {:unknown_event_state, service.event_state_filter}
-                       ),
-                     {:ok, bytes, _header} <-
-                       ApplicationTags.encode_value({:enumerated, event_state_c}) do
-                  {:ok, {:tagged, {2, bytes, byte_size(bytes)}}}
-                end
-            end),
+         {:ok, event_state} <- encode_event_state_filter(service.event_state_filter),
          {:ok, event_type} <-
            (case service.event_type_filter do
               nil ->
                 {:ok, nil}
 
-              _term ->
-                with {:ok, event_type_c} <-
-                       Constants.by_name_with_reason(
-                         :event_type,
-                         service.event_type_filter,
-                         {:unknown_event_type, service.event_type_filter}
+              filter ->
+                event_type = Constants.by_name(:event_type, filter, filter)
+
+                with :ok <-
+                       if(
+                         is_integer(event_type) and ApplicationTags.valid_uint?(event_type, 16),
+                         do: :ok,
+                         else: {:error, {:unknown_event_type, filter}}
                        ),
                      {:ok, bytes, _header} <-
-                       ApplicationTags.encode_value({:enumerated, event_type_c}) do
+                       ApplicationTags.encode_value({:enumerated, event_type}) do
                   {:ok, {:tagged, {3, bytes, byte_size(bytes)}}}
                 end
             end),
@@ -268,7 +242,7 @@ defmodule BACnet.Protocol.Services.GetEnrollmentSummary do
               nil ->
                 {:ok, nil}
 
-              {minp, maxp} ->
+              {minp, maxp} when valid_priority_filter(minp, maxp) ->
                 with {:ok, min, _header} <-
                        ApplicationTags.encode_value({:unsigned_integer, minp}),
                      {:ok, max, _header} <-
@@ -281,6 +255,9 @@ defmodule BACnet.Protocol.Services.GetEnrollmentSummary do
                        {:tagged, {1, max, byte_size(max)}}
                      ], 0}}}
                 end
+
+              _term ->
+                {:error, :invalid_priority_param}
             end),
          {:ok, notification_class} <-
            (case service.notification_class_filter do
@@ -319,6 +296,9 @@ defmodule BACnet.Protocol.Services.GetEnrollmentSummary do
       }
 
       {:ok, req}
+    else
+      nil -> {:error, :invalid_acknowledgment_filter}
+      {:error, _err} = err -> err
     end
   end
 
@@ -337,6 +317,36 @@ defmodule BACnet.Protocol.Services.GetEnrollmentSummary do
             {:ok, Protocol.APDU.ConfirmedServiceRequest.t()}
             | {:error, term()}
     def to_apdu(%@for{} = service, request_data), do: @for.to_apdu(service, request_data)
+  end
+
+  @spec decode_event_state_filter(non_neg_integer() | nil) ::
+          {:ok, :offnormal | :fault | :normal | :all | :active | nil}
+          | {:error, {:unknown_event_state, non_neg_integer()}}
+  defp decode_event_state_filter(value)
+
+  defp decode_event_state_filter(nil), do: {:ok, nil}
+
+  defp decode_event_state_filter(value) do
+    case Enum.fetch(@event_state_filters, value) do
+      {:ok, _state} = result -> result
+      :error -> {:error, {:unknown_event_state, value}}
+    end
+  end
+
+  @spec encode_event_state_filter(term()) ::
+          {:ok, {:tagged, {2, binary(), pos_integer()}} | nil} | {:error, term()}
+  defp encode_event_state_filter(filter)
+
+  defp encode_event_state_filter(nil), do: {:ok, nil}
+
+  defp encode_event_state_filter(state) do
+    with index when is_integer(index) <- Enum.find_index(@event_state_filters, &(&1 == state)),
+         {:ok, bytes, _header} <- ApplicationTags.encode_value({:enumerated, index}) do
+      {:ok, {:tagged, {2, bytes, byte_size(bytes)}}}
+    else
+      nil -> {:error, {:unknown_event_state, state}}
+      {:error, _err} = err -> err
+    end
   end
 
   defp encode_recipient_process(%__MODULE__{enrollment_filter: nil} = _service) do

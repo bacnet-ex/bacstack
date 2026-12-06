@@ -61,6 +61,20 @@ defmodule BACnet.Test.Protocol.Services.AtomicReadFileAckTest do
              })
   end
 
+  test "decoding AtomicReadFileAck rejects a record count that differs from the data" do
+    assert {:error, :invalid_record_count} =
+             AtomicReadFileAck.from_apdu(%ComplexACK{
+               invoke_id: 0,
+               sequence_number: nil,
+               proposed_window_size: nil,
+               service: :atomic_read_file,
+               payload: [
+                 boolean: true,
+                 constructed: {1, [signed_integer: 14, unsigned_integer: 2, octet_string: "a"], 0}
+               ]
+             })
+  end
+
   test "decoding AtomicReadFileAck invalid missing pattern" do
     assert {:error, :invalid_service_ack} =
              AtomicReadFileAck.from_apdu(%ComplexACK{
@@ -150,6 +164,17 @@ defmodule BACnet.Test.Protocol.Services.AtomicReadFileAckTest do
                start_position: 14,
                record_count: 2,
                data: ["12:00,45.6", "12:15,44.8"],
+               eof: true
+             })
+  end
+
+  test "encoding AtomicReadFileAck rejects a record count that differs from the data" do
+    assert {:error, :invalid_record_count} =
+             AtomicReadFileAck.to_apdu(%AtomicReadFileAck{
+               stream_access: false,
+               start_position: 14,
+               record_count: 2,
+               data: ["a"],
                eof: true
              })
   end

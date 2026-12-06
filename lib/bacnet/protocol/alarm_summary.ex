@@ -31,7 +31,7 @@ defmodule BACnet.Protocol.AlarmSummary do
   """
   @type t :: %__MODULE__{
           object_identifier: ObjectIdentifier.t(),
-          alarm_state: Constants.event_state(),
+          alarm_state: Constants.event_state() | non_neg_integer(),
           acknowledged_transitions: EventTransitionBits.t()
         }
 
@@ -51,12 +51,9 @@ defmodule BACnet.Protocol.AlarmSummary do
         } = summary,
         _opts \\ []
       ) do
-    with {:ok, state} <-
-           Constants.by_name_with_reason(
-             :event_state,
-             summary.alarm_state,
-             {:unknown_state, summary.alarm_state}
-           ) do
+    state = Constants.by_name(:event_state, summary.alarm_state, summary.alarm_state)
+
+    if is_integer(state) and ApplicationTags.valid_uint?(state, 16) do
       params = [
         {:object_identifier, summary.object_identifier},
         {:enumerated, state},
@@ -64,6 +61,8 @@ defmodule BACnet.Protocol.AlarmSummary do
       ]
 
       {:ok, params}
+    else
+      {:error, {:unknown_state, summary.alarm_state}}
     end
   end
 
@@ -81,15 +80,10 @@ defmodule BACnet.Protocol.AlarmSummary do
         {:bitstring, {offnormal, fault, normal}}
         | rest
       ] ->
-        with {:ok, alarm_state} <-
-               Constants.by_value_with_reason(
-                 :event_state,
-                 event_state,
-                 {:unknown_state, event_state}
-               ) do
+        if is_integer(event_state) and ApplicationTags.valid_uint?(event_state, 16) do
           summary = %__MODULE__{
             object_identifier: obj,
-            alarm_state: alarm_state,
+            alarm_state: Constants.by_value(:event_state, event_state, event_state),
             acknowledged_transitions: %EventTransitionBits{
               to_offnormal: offnormal,
               to_fault: fault,
@@ -98,6 +92,8 @@ defmodule BACnet.Protocol.AlarmSummary do
           }
 
           {:ok, {summary, rest}}
+        else
+          {:error, {:unknown_state, event_state}}
         end
 
       _else ->
@@ -118,7 +114,10 @@ defmodule BACnet.Protocol.AlarmSummary do
           acknowledged_transitions: %EventTransitionBits{} = bits
         } = _t
       ) do
-    ObjectIdentifier.valid?(obj_ref) and Constants.has_by_name(:event_state, state) and
+    state = Constants.by_name(:event_state, state, state)
+
+    ObjectIdentifier.valid?(obj_ref) and
+      is_integer(state) and ApplicationTags.valid_uint?(state, 16) and
       EventTransitionBits.valid?(bits)
   end
 

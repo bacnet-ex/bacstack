@@ -11,6 +11,9 @@ defmodule BACnet.Protocol.ObjectTypes.Device do
   active COV subscriptions, time synchronisation settings, object list, etc.).
   Several properties need special server-side handling.
 
+  Setting `revision:` in the `create/4` options does NOT automatically set the
+  protocol revision property. You have to explicitely update the property, too.
+
   ### Object Description (ASHRAE 135)
 
   > The Device object type defines a standardized object whose properties represent

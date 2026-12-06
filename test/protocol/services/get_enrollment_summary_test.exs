@@ -10,6 +10,26 @@ defmodule BACnet.Test.Protocol.Services.GetEnrollmentSummaryTest do
   @moduletag :apdu
   @moduletag :service
 
+  @all_enrollments_request %ConfirmedServiceRequest{
+    segmented_response_accepted: true,
+    max_apdu: 1476,
+    max_segments: 4,
+    invoke_id: 1,
+    sequence_number: nil,
+    proposed_window_size: nil,
+    service: :get_enrollment_summary,
+    parameters: [tagged: {0, <<0>>, 1}]
+  }
+
+  @all_enrollments %GetEnrollmentSummary{
+    acknowledgment_filter: :all,
+    enrollment_filter: nil,
+    event_state_filter: nil,
+    event_type_filter: nil,
+    priority_filter: nil,
+    notification_class_filter: nil
+  }
+
   doctest GetEnrollmentSummary
 
   test "get name" do
@@ -102,6 +122,86 @@ defmodule BACnet.Test.Protocol.Services.GetEnrollmentSummaryTest do
                  tagged: {5, <<94>>, 1}
                ]
              })
+  end
+
+  test "decoding GetEnrollmentSummary maps event state filter value 0 to offnormal" do
+    request = %{
+      @all_enrollments_request
+      | parameters: [tagged: {0, <<0>>, 1}, tagged: {2, <<0>>, 1}]
+    }
+
+    assert {:ok, %GetEnrollmentSummary{event_state_filter: :offnormal}} =
+             GetEnrollmentSummary.from_apdu(request)
+  end
+
+  test "decoding GetEnrollmentSummary maps event state filter value 2 to normal" do
+    request = %{
+      @all_enrollments_request
+      | parameters: [tagged: {0, <<0>>, 1}, tagged: {2, <<2>>, 1}]
+    }
+
+    assert {:ok, %GetEnrollmentSummary{event_state_filter: :normal}} =
+             GetEnrollmentSummary.from_apdu(request)
+  end
+
+  test "decoding GetEnrollmentSummary maps event state filter value 3 to all" do
+    request = %{
+      @all_enrollments_request
+      | parameters: [tagged: {0, <<0>>, 1}, tagged: {2, <<3>>, 1}]
+    }
+
+    assert {:ok, %GetEnrollmentSummary{event_state_filter: :all}} =
+             GetEnrollmentSummary.from_apdu(request)
+  end
+
+  test "decoding GetEnrollmentSummary maps event state filter value 4 to active" do
+    request = %{
+      @all_enrollments_request
+      | parameters: [tagged: {0, <<0>>, 1}, tagged: {2, <<4>>, 1}]
+    }
+
+    assert {:ok, %GetEnrollmentSummary{event_state_filter: :active}} =
+             GetEnrollmentSummary.from_apdu(request)
+  end
+
+  test "decoding GetEnrollmentSummary with a proprietary event type filter" do
+    request = %{
+      @all_enrollments_request
+      | parameters: [tagged: {0, <<0>>, 1}, tagged: {3, <<255>>, 1}]
+    }
+
+    assert {:ok, %GetEnrollmentSummary{event_type_filter: 255}} =
+             GetEnrollmentSummary.from_apdu(request)
+  end
+
+  test "decoding GetEnrollmentSummary rejects an acknowledgment filter of 3" do
+    request = %{@all_enrollments_request | parameters: [tagged: {0, <<3>>, 1}]}
+
+    assert {:error, :invalid_acknowledgment_filter} = GetEnrollmentSummary.from_apdu(request)
+  end
+
+  test "decoding GetEnrollmentSummary rejects a minimum priority above Unsigned8" do
+    request = %{
+      @all_enrollments_request
+      | parameters: [
+          tagged: {0, <<0>>, 1},
+          constructed: {4, [tagged: {0, <<1, 0>>, 2}, tagged: {1, <<255>>, 1}], 0}
+        ]
+    }
+
+    assert {:error, :invalid_priority_param} = GetEnrollmentSummary.from_apdu(request)
+  end
+
+  test "decoding GetEnrollmentSummary rejects a maximum priority above Unsigned8" do
+    request = %{
+      @all_enrollments_request
+      | parameters: [
+          tagged: {0, <<0>>, 1},
+          constructed: {4, [tagged: {0, <<0>>, 1}, tagged: {1, <<1, 0>>, 2}], 0}
+        ]
+    }
+
+    assert {:error, :invalid_priority_param} = GetEnrollmentSummary.from_apdu(request)
   end
 
   test "decoding GetEnrollmentSummary invalid recipient process" do
@@ -313,6 +413,49 @@ defmodule BACnet.Test.Protocol.Services.GetEnrollmentSummaryTest do
                invoke_id: 1,
                max_segments: 4
              )
+  end
+
+  test "encoding GetEnrollmentSummary uses event state filter value 0 for offnormal" do
+    assert {:ok,
+            %ConfirmedServiceRequest{parameters: [tagged: {0, <<0>>, 1}, tagged: {2, <<0>>, 1}]}} =
+             GetEnrollmentSummary.to_apdu(
+               %{@all_enrollments | event_state_filter: :offnormal},
+               []
+             )
+  end
+
+  test "encoding GetEnrollmentSummary uses event state filter value 2 for normal" do
+    assert {:ok,
+            %ConfirmedServiceRequest{parameters: [tagged: {0, <<0>>, 1}, tagged: {2, <<2>>, 1}]}} =
+             GetEnrollmentSummary.to_apdu(%{@all_enrollments | event_state_filter: :normal}, [])
+  end
+
+  test "encoding GetEnrollmentSummary uses event state filter value 3 for all" do
+    assert {:ok,
+            %ConfirmedServiceRequest{parameters: [tagged: {0, <<0>>, 1}, tagged: {2, <<3>>, 1}]}} =
+             GetEnrollmentSummary.to_apdu(%{@all_enrollments | event_state_filter: :all}, [])
+  end
+
+  test "encoding GetEnrollmentSummary uses event state filter value 4 for active" do
+    assert {:ok,
+            %ConfirmedServiceRequest{parameters: [tagged: {0, <<0>>, 1}, tagged: {2, <<4>>, 1}]}} =
+             GetEnrollmentSummary.to_apdu(%{@all_enrollments | event_state_filter: :active}, [])
+  end
+
+  test "encoding GetEnrollmentSummary with a proprietary event type filter" do
+    assert {:ok,
+            %ConfirmedServiceRequest{parameters: [tagged: {0, <<0>>, 1}, tagged: {3, <<255>>, 1}]}} =
+             GetEnrollmentSummary.to_apdu(%{@all_enrollments | event_type_filter: 255}, [])
+  end
+
+  test "encoding GetEnrollmentSummary rejects a minimum priority above Unsigned8" do
+    assert {:error, :invalid_priority_param} =
+             GetEnrollmentSummary.to_apdu(%{@all_enrollments | priority_filter: {256, 255}}, [])
+  end
+
+  test "encoding GetEnrollmentSummary rejects a maximum priority above Unsigned8" do
+    assert {:error, :invalid_priority_param} =
+             GetEnrollmentSummary.to_apdu(%{@all_enrollments | priority_filter: {0, 256}}, [])
   end
 
   test "encoding GetEnrollmentSummary invalid recipient" do

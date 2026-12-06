@@ -84,7 +84,14 @@ defmodule BACnet.Protocol.Services.Ack.AtomicReadFileAck do
           ]
         } = _ack
       ) do
-    with {:ok, data} <-
+    with :ok <-
+           if(
+             is_integer(record_count) and record_count >= 0 and
+               record_count == Enum.count_until(data, fn _arg -> true end, record_count + 1),
+             do: :ok,
+             else: {:error, :invalid_record_count}
+           ),
+         {:ok, data} <-
            Enum.reduce_while(data, {:ok, []}, fn
              {:octet_string, data}, {:ok, acc} -> {:cont, {:ok, [data | acc]}}
              _term, _acc -> {:halt, {:error, :invalid_data}}
@@ -135,31 +142,36 @@ defmodule BACnet.Protocol.Services.Ack.AtomicReadFileAck do
     {:ok, new_ack}
   end
 
-  def to_apdu(%__MODULE__{stream_access: false, record_count: rec_count} = ack, invoke_id)
-      when invoke_id in 0..255 and is_integer(rec_count) and rec_count >= 0 and is_list(ack.data) do
-    data =
-      Enum.map(ack.data, fn
-        data -> {:octet_string, data}
-      end)
+  def to_apdu(
+        %__MODULE__{stream_access: false, record_count: record_count, data: data} = ack,
+        invoke_id
+      )
+      when invoke_id in 0..255 and is_integer(record_count) and record_count >= 0 and
+             is_list(data) do
+    if record_count == Enum.count_until(data, fn _arg -> true end, record_count + 1) do
+      encoded_data = Enum.map(data, &{:octet_string, &1})
 
-    new_ack = %ComplexACK{
-      invoke_id: invoke_id,
-      sequence_number: nil,
-      proposed_window_size: nil,
-      service: @service_name,
-      payload: [
-        boolean: ack.eof,
-        constructed:
-          {1,
-           [
-             {:signed_integer, ack.start_position},
-             {:unsigned_integer, ack.record_count}
-             | data
-           ], 0}
-      ]
-    }
+      new_ack = %ComplexACK{
+        invoke_id: invoke_id,
+        sequence_number: nil,
+        proposed_window_size: nil,
+        service: @service_name,
+        payload: [
+          boolean: ack.eof,
+          constructed:
+            {1,
+             [
+               {:signed_integer, ack.start_position},
+               {:unsigned_integer, record_count}
+               | encoded_data
+             ], 0}
+        ]
+      }
 
-    {:ok, new_ack}
+      {:ok, new_ack}
+    else
+      {:error, :invalid_record_count}
+    end
   end
 
   def to_apdu(%__MODULE__{} = _ack, _invoke_id) do

@@ -66,31 +66,51 @@ defmodule BACnet.Protocol.EnrollmentSummaryTest do
              )
   end
 
-  test "decode invalid summary unknown type" do
-    assert {:error, {:unknown_type, 255}} =
+  test "decode invalid summary with an event type above Unsigned16" do
+    assert {:error, {:unknown_type, 65_536}} =
              EnrollmentSummary.parse(
                object_identifier: %ObjectIdentifier{
                  type: :analog_input,
                  instance: 3
                },
-               enumerated: 255,
+               enumerated: 65_536,
                enumerated: 0,
                unsigned_integer: 8,
                unsigned_integer: 4
              )
   end
 
-  test "decode invalid summary unknown state" do
-    assert {:error, {:unknown_state, 255}} =
+  test "decode invalid summary with an event state above Unsigned16" do
+    assert {:error, {:unknown_state, 65_536}} =
              EnrollmentSummary.parse(
                object_identifier: %ObjectIdentifier{
                  type: :analog_input,
                  instance: 3
                },
                enumerated: 5,
-               enumerated: 255,
+               enumerated: 65_536,
                unsigned_integer: 8,
                unsigned_integer: 4
+             )
+  end
+
+  test "decode enrollment summary with a proprietary event type" do
+    assert {:ok, {%EnrollmentSummary{event_type: 255, event_state: :normal}, []}} =
+             EnrollmentSummary.parse(
+               object_identifier: %ObjectIdentifier{type: :analog_input, instance: 3},
+               enumerated: 255,
+               enumerated: 0,
+               unsigned_integer: 8
+             )
+  end
+
+  test "decode enrollment summary with a proprietary event state" do
+    assert {:ok, {%EnrollmentSummary{event_type: :out_of_range, event_state: 255}, []}} =
+             EnrollmentSummary.parse(
+               object_identifier: %ObjectIdentifier{type: :analog_input, instance: 3},
+               enumerated: 5,
+               enumerated: 255,
+               unsigned_integer: 8
              )
   end
 
@@ -151,6 +171,40 @@ defmodule BACnet.Protocol.EnrollmentSummaryTest do
                event_state: :normal,
                priority: 8,
                notification_class: 4
+             })
+  end
+
+  test "encode enrollment summary with a proprietary event type" do
+    assert {:ok,
+            [
+              object_identifier: %ObjectIdentifier{type: :analog_input, instance: 3},
+              enumerated: 255,
+              enumerated: 0,
+              unsigned_integer: 8
+            ]} =
+             EnrollmentSummary.encode(%EnrollmentSummary{
+               object_identifier: %ObjectIdentifier{type: :analog_input, instance: 3},
+               event_type: 255,
+               event_state: :normal,
+               priority: 8,
+               notification_class: nil
+             })
+  end
+
+  test "encode enrollment summary with a proprietary event state" do
+    assert {:ok,
+            [
+              object_identifier: %ObjectIdentifier{type: :analog_input, instance: 3},
+              enumerated: 5,
+              enumerated: 255,
+              unsigned_integer: 8
+            ]} =
+             EnrollmentSummary.encode(%EnrollmentSummary{
+               object_identifier: %ObjectIdentifier{type: :analog_input, instance: 3},
+               event_type: :out_of_range,
+               event_state: 255,
+               priority: 8,
+               notification_class: nil
              })
   end
 

@@ -28,8 +28,8 @@ defmodule BACnet.Protocol.EnrollmentSummary do
   """
   @type t :: %__MODULE__{
           object_identifier: ObjectIdentifier.t(),
-          event_type: Constants.event_type(),
-          event_state: Constants.event_state(),
+          event_type: Constants.event_type() | non_neg_integer(),
+          event_state: Constants.event_state() | non_neg_integer(),
           priority: byte(),
           notification_class: non_neg_integer() | nil
         }
@@ -53,22 +53,23 @@ defmodule BACnet.Protocol.EnrollmentSummary do
         %__MODULE__{} = summary,
         _opts \\ []
       ) do
+    event_type = Constants.by_name(:event_type, summary.event_type, summary.event_type)
+    event_state = Constants.by_name(:event_state, summary.event_state, summary.event_state)
+
     with :ok <-
            if(ApplicationTags.valid_uint?(summary.priority, 8),
              do: :ok,
              else: {:error, :invalid_priority_value}
            ),
-         {:ok, event_type} <-
-           Constants.by_name_with_reason(
-             :event_type,
-             summary.event_type,
-             {:unknown_type, summary.event_type}
+         :ok <-
+           if(is_integer(event_type) and ApplicationTags.valid_uint?(event_type, 16),
+             do: :ok,
+             else: {:error, {:unknown_type, summary.event_type}}
            ),
-         {:ok, event_state} <-
-           Constants.by_name_with_reason(
-             :event_state,
-             summary.event_state,
-             {:unknown_state, summary.event_state}
+         :ok <-
+           if(is_integer(event_state) and ApplicationTags.valid_uint?(event_state, 16),
+             do: :ok,
+             else: {:error, {:unknown_state, summary.event_state}}
            ) do
       tail =
         if summary.notification_class do
@@ -110,17 +111,15 @@ defmodule BACnet.Protocol.EnrollmentSummary do
                  do: :ok,
                  else: {:error, :invalid_priority_value}
                ),
-             {:ok, event_type_c} <-
-               Constants.by_value_with_reason(
-                 :event_type,
-                 event_type,
-                 {:unknown_type, event_type}
+             :ok <-
+               if(is_integer(event_type) and ApplicationTags.valid_uint?(event_type, 16),
+                 do: :ok,
+                 else: {:error, {:unknown_type, event_type}}
                ),
-             {:ok, event_state_c} <-
-               Constants.by_value_with_reason(
-                 :event_state,
-                 event_state,
-                 {:unknown_state, event_state}
+             :ok <-
+               if(is_integer(event_state) and ApplicationTags.valid_uint?(event_state, 16),
+                 do: :ok,
+                 else: {:error, {:unknown_state, event_state}}
                ) do
           {notif_class, rest} =
             case rest do
@@ -130,8 +129,8 @@ defmodule BACnet.Protocol.EnrollmentSummary do
 
           summary = %__MODULE__{
             object_identifier: obj,
-            event_type: event_type_c,
-            event_state: event_state_c,
+            event_type: Constants.by_value(:event_type, event_type, event_type),
+            event_state: Constants.by_value(:event_state, event_state, event_state),
             priority: priority,
             notification_class: notif_class
           }
@@ -161,8 +160,12 @@ defmodule BACnet.Protocol.EnrollmentSummary do
       )
       when is_integer(priority) and priority >= 0 and priority <= 255 and
              (is_nil(class) or (is_integer(class) and class >= 0 and class <= 4_294_967_295)) do
-    ObjectIdentifier.valid?(obj_ref) and Constants.has_by_name(:event_type, type) and
-      Constants.has_by_name(:event_state, state)
+    type = Constants.by_name(:event_type, type, type)
+    state = Constants.by_name(:event_state, state, state)
+
+    ObjectIdentifier.valid?(obj_ref) and
+      is_integer(type) and ApplicationTags.valid_uint?(type, 16) and
+      is_integer(state) and ApplicationTags.valid_uint?(state, 16)
   end
 
   def valid?(%__MODULE__{} = _t), do: false

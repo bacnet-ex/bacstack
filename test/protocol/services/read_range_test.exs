@@ -845,6 +845,45 @@ defmodule BACnet.Test.Protocol.Services.ReadRangeTest do
              )
   end
 
+  test "encoding ReadRange rejects the numeric ALL property identifier" do
+    assert {:error, :invalid_property_identifier} =
+             ReadRange.to_apdu(
+               %ReadRange{
+                 object_identifier: %ObjectIdentifier{type: :trend_log, instance: 1},
+                 property_identifier: 8,
+                 property_array_index: nil,
+                 range: nil
+               },
+               []
+             )
+  end
+
+  test "encoding ReadRange rejects the numeric REQUIRED property identifier" do
+    assert {:error, :invalid_property_identifier} =
+             ReadRange.to_apdu(
+               %ReadRange{
+                 object_identifier: %ObjectIdentifier{type: :trend_log, instance: 1},
+                 property_identifier: 105,
+                 property_array_index: nil,
+                 range: nil
+               },
+               []
+             )
+  end
+
+  test "encoding ReadRange rejects the numeric OPTIONAL property identifier" do
+    assert {:error, :invalid_property_identifier} =
+             ReadRange.to_apdu(
+               %ReadRange{
+                 object_identifier: %ObjectIdentifier{type: :trend_log, instance: 1},
+                 property_identifier: 80,
+                 property_array_index: nil,
+                 range: nil
+               },
+               []
+             )
+  end
+
   test "encoding ReadRange invalid range specifier" do
     assert {:error, :invalid_range} =
              ReadRange.to_apdu(

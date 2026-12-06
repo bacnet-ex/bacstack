@@ -89,6 +89,41 @@ defmodule BACnet.Test.Protocol.Services.AtomicWriteFile do
              })
   end
 
+  test "decoding AtomicWriteFile rejects a record count that differs from the data" do
+    assert {:error, :invalid_record_count} =
+             AtomicWriteFile.from_apdu(%ConfirmedServiceRequest{
+               segmented_response_accepted: true,
+               max_apdu: 1476,
+               max_segments: 4,
+               invoke_id: 1,
+               sequence_number: nil,
+               proposed_window_size: nil,
+               service: :atomic_write_file,
+               parameters: [
+                 object_identifier: %ObjectIdentifier{type: :file, instance: 154},
+                 constructed: {1, [signed_integer: 40, unsigned_integer: 2, octet_string: "a"], 0}
+               ]
+             })
+  end
+
+  test "decoding AtomicWriteFile rejects a record encoded with a non-octet-string tag" do
+    assert {:error, :invalid_data} =
+             AtomicWriteFile.from_apdu(%ConfirmedServiceRequest{
+               segmented_response_accepted: true,
+               max_apdu: 1476,
+               max_segments: 4,
+               invoke_id: 1,
+               sequence_number: nil,
+               proposed_window_size: nil,
+               service: :atomic_write_file,
+               parameters: [
+                 object_identifier: %ObjectIdentifier{type: :file, instance: 154},
+                 constructed:
+                   {1, [signed_integer: 40, unsigned_integer: 1, character_string: "a"], 0}
+               ]
+             })
+  end
+
   test "decoding AtomicWriteFile invalid missing pattern" do
     assert {:error, :invalid_request_parameters} =
              AtomicWriteFile.from_apdu(%ConfirmedServiceRequest{
@@ -275,6 +310,34 @@ defmodule BACnet.Test.Protocol.Services.AtomicWriteFile do
                invoke_id: 1,
                max_segments: 4
              )
+  end
+
+  test "encoding AtomicWriteFile rejects a non-file object identifier for stream access" do
+    assert_raise FunctionClauseError, fn ->
+      AtomicWriteFile.to_apdu(
+        %AtomicWriteFile{
+          object_identifier: %ObjectIdentifier{type: :device, instance: 1},
+          stream_access: true,
+          start_position: 0,
+          data: "a"
+        },
+        []
+      )
+    end
+  end
+
+  test "encoding AtomicWriteFile rejects a non-file object identifier for record access" do
+    assert_raise FunctionClauseError, fn ->
+      AtomicWriteFile.to_apdu(
+        %AtomicWriteFile{
+          object_identifier: %ObjectIdentifier{type: :device, instance: 1},
+          stream_access: false,
+          start_position: 0,
+          data: ["a"]
+        },
+        []
+      )
+    end
   end
 
   test "encoding AtomicWriteFile preserves segmented_response_accepted=false" do

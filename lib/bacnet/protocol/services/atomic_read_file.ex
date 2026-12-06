@@ -147,9 +147,12 @@ defmodule BACnet.Protocol.Services.AtomicReadFile do
   @spec to_apdu(t(), Keyword.t()) ::
           {:ok, Protocol.APDU.ConfirmedServiceRequest.t()}
           | {:error, term()}
-  def to_apdu(%__MODULE__{} = service, request_data) do
+  def to_apdu(
+        %__MODULE__{object_identifier: %Protocol.ObjectIdentifier{type: :file} = file} = service,
+        request_data
+      ) do
     parameters = [
-      {:object_identifier, service.object_identifier},
+      {:object_identifier, file},
       {:constructed,
        {if(service.stream_access, do: 0, else: 1),
         [

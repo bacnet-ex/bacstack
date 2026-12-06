@@ -119,8 +119,27 @@ defmodule BACnet.Test.Protocol.Services.LifeSafetyOperationTest do
              })
   end
 
-  test "decoding LifeSafetyOperation unknown operation" do
-    assert {:error, {:unknown_life_safety_operation, 255}} =
+  test "decoding LifeSafetyOperation rejects an operation above Unsigned16" do
+    assert {:error, {:unknown_life_safety_operation, 65_536}} =
+             LifeSafetyOperation.from_apdu(%ConfirmedServiceRequest{
+               segmented_response_accepted: true,
+               max_apdu: 1476,
+               max_segments: 4,
+               invoke_id: 1,
+               sequence_number: nil,
+               proposed_window_size: nil,
+               service: :life_safety_operation,
+               parameters: [
+                 tagged: {0, <<18>>, 1},
+                 tagged: {1, <<0, 77, 68, 76>>, 4},
+                 tagged: {2, <<1, 0, 0>>, 3},
+                 tagged: {3, <<5, 64, 0, 1>>, 4}
+               ]
+             })
+  end
+
+  test "decoding LifeSafetyOperation with a proprietary operation" do
+    assert {:ok, %LifeSafetyOperation{request: 255}} =
              LifeSafetyOperation.from_apdu(%ConfirmedServiceRequest{
                segmented_response_accepted: true,
                max_apdu: 1476,
@@ -214,6 +233,27 @@ defmodule BACnet.Test.Protocol.Services.LifeSafetyOperationTest do
                },
                invoke_id: 1,
                max_segments: 4
+             )
+  end
+
+  test "encoding LifeSafetyOperation with a proprietary operation" do
+    assert {:ok,
+            %ConfirmedServiceRequest{
+              service: :life_safety_operation,
+              parameters: [
+                tagged: {0, <<18>>, 1},
+                tagged: {1, <<0, 77, 68, 76>>, 4},
+                tagged: {2, <<255>>, 1}
+              ]
+            }} =
+             LifeSafetyOperation.to_apdu(
+               %LifeSafetyOperation{
+                 requesting_process_identifier: 18,
+                 requesting_source: "MDL",
+                 request: 255,
+                 object_identifier: nil
+               },
+               []
              )
   end
 

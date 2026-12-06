@@ -121,17 +121,28 @@ defmodule BACnet.Protocol.Services.AtomicWriteFile do
            {1,
             [
               {:signed_integer, start},
-              {:unsigned_integer, _count}
+              {:unsigned_integer, count}
               | rest
             ], 0}}
           | _tl
         ] ->
-          data =
-            Enum.map(rest, fn {:octet_string, data} ->
-              data
-            end)
+          with :ok <-
+                 if(
+                   is_integer(count) and count >= 0 and
+                     count == Enum.count_until(rest, fn _arg -> true end, count + 1),
+                   do: :ok,
+                   else: {:error, :invalid_record_count}
+                 ),
+               {:ok, data} <-
+                 Enum.reduce_while(rest, {:ok, []}, fn
+                   {:octet_string, bytes}, {:ok, acc} when is_binary(bytes) ->
+                     {:cont, {:ok, [bytes | acc]}}
 
-          {:ok, {object, false, start, data}}
+                   _tag, _acc ->
+                     {:halt, {:error, :invalid_data}}
+                 end) do
+            {:ok, {object, false, start, Enum.reverse(data)}}
+          end
 
         _else ->
           {:error, :invalid_request_parameters}
@@ -165,11 +176,14 @@ defmodule BACnet.Protocol.Services.AtomicWriteFile do
   @spec to_apdu(t(), Keyword.t()) ::
           {:ok, Protocol.APDU.ConfirmedServiceRequest.t()}
           | {:error, term()}
-  def to_apdu(%__MODULE__{} = service, request_data) do
+  def to_apdu(
+        %__MODULE__{object_identifier: %Protocol.ObjectIdentifier{type: :file} = file} = service,
+        request_data
+      ) do
     parameters =
       if service.stream_access do
         [
-          {:object_identifier, service.object_identifier},
+          {:object_identifier, file},
           {:constructed,
            {0,
             [
@@ -184,7 +198,7 @@ defmodule BACnet.Protocol.Services.AtomicWriteFile do
           end)
 
         [
-          {:object_identifier, service.object_identifier},
+          {:object_identifier, file},
           {:constructed,
            {1,
             [

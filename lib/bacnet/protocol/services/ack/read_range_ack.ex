@@ -13,6 +13,7 @@ defmodule BACnet.Protocol.Services.Ack.ReadRangeAck do
   alias BACnet.Protocol.APDU.ComplexACK
   alias BACnet.Protocol.ApplicationTags
   alias BACnet.Protocol.Constants
+  alias BACnet.Protocol.ObjectIdentifier
   alias BACnet.Protocol.ResultFlags
 
   import BACnet.Protocol.Utility, only: [pattern_extract_tags: 4]
@@ -25,9 +26,9 @@ defmodule BACnet.Protocol.Services.Ack.ReadRangeAck do
   the item data encodings, and for sequenced logs the first sequence number of the window.
   """
   @type t :: %__MODULE__{
-          object_identifier: BACnet.Protocol.ObjectIdentifier.t(),
+          object_identifier: ObjectIdentifier.t(),
           property_identifier: Constants.property_identifier() | non_neg_integer(),
-          property_array_index: non_neg_integer() | nil,
+          property_array_index: pos_integer() | nil,
           result_flags: ResultFlags.t(),
           item_count: non_neg_integer(),
           item_data: [ApplicationTags.Encoding.t()],
@@ -51,6 +52,13 @@ defmodule BACnet.Protocol.Services.Ack.ReadRangeAck do
                   :read_range
                 )
 
+  @disallowed_properties [:all, :required, :optional]
+  @disallowed_property_ids Enum.map(
+                             @disallowed_properties,
+                             &Constants.by_name!(:property_identifier, &1)
+                           )
+  @log_buffer Constants.macro_by_name(:property_identifier, :log_buffer)
+
   @doc """
   Converts a received `BACnet.Protocol.APDU.ComplexACK` APDU into a struct.
   """
@@ -67,13 +75,14 @@ defmodule BACnet.Protocol.Services.Ack.ReadRangeAck do
            pattern_extract_tags(rest, {:tagged, {1, _t, _l}}, :enumerated, false),
          property_atom = Constants.by_value(:property_identifier, property, property),
          :ok <-
-           (if property_atom in [:all, :required, :optional] do
+           (if property in @disallowed_property_ids do
               {:error, :invalid_property_identifier}
             else
               :ok
             end),
          {:ok, array_index, rest} <-
            pattern_extract_tags(rest, {:tagged, {2, _t, _l}}, :unsigned_integer, true),
+         nil <- if(array_index == 0, do: {:error, :invalid_array_index}),
          {:ok, result_flags, rest} <-
            pattern_extract_tags(rest, {:tagged, {3, _t, _l}}, :bitstring, false),
          {:ok, {first, last, more}} <-
@@ -85,6 +94,7 @@ defmodule BACnet.Protocol.Services.Ack.ReadRangeAck do
            pattern_extract_tags(rest, {:tagged, {4, _t, _l}}, :unsigned_integer, false),
          {:ok, {:constructed, {5, item_data, _len}}, rest} <-
            pattern_extract_tags(rest, {:constructed, {5, _t, _l}}, nil, false),
+         item_tags = List.wrap(item_data),
          {:ok, first_seq_num, _rest} <-
            pattern_extract_tags(rest, {:tagged, {6, _t, _l}}, :unsigned_integer, true),
          :ok <-
@@ -93,7 +103,8 @@ defmodule BACnet.Protocol.Services.Ack.ReadRangeAck do
                (item_count > 0 and ApplicationTags.valid_uint?(first_seq_num, 32)),
              do: :ok,
              else: {:error, :invalid_first_sequence_number_value}
-           ) do
+           ),
+         :ok <- validate_item_count(item_count, item_tags, obj, property) do
       struc = %__MODULE__{
         object_identifier: obj,
         property_identifier: property_atom,
@@ -104,7 +115,7 @@ defmodule BACnet.Protocol.Services.Ack.ReadRangeAck do
           more_items: more
         },
         item_count: item_count,
-        item_data: Enum.map(List.wrap(item_data), &ApplicationTags.Encoding.create!/1),
+        item_data: Enum.map(item_tags, &ApplicationTags.Encoding.create!/1),
         first_sequence_number: first_seq_num
       }
 
@@ -128,11 +139,13 @@ defmodule BACnet.Protocol.Services.Ack.ReadRangeAck do
 
   def to_apdu(%__MODULE__{} = ack, invoke_id) when invoke_id in 0..255 do
     with :ok <-
-           (if ack.property_identifier in [:all, :required, :optional] do
+           (if ack.property_identifier in @disallowed_properties or
+                 ack.property_identifier in @disallowed_property_ids do
               {:error, :invalid_property_identifier}
             else
               :ok
             end),
+         nil <- if(ack.property_array_index == 0, do: {:error, :invalid_array_index}),
          :ok <-
            if(ack.item_count == 0 and ack.first_sequence_number != nil,
              do: {:error, :invalid_first_sequence_number_value},
@@ -147,10 +160,9 @@ defmodule BACnet.Protocol.Services.Ack.ReadRangeAck do
            ),
          {:ok, obj, _header} <-
            ApplicationTags.encode_value({:object_identifier, ack.object_identifier}),
+         property_id = Constants.by_name_atom(:property_identifier, ack.property_identifier),
          {:ok, property, _header} <-
-           ApplicationTags.encode_value(
-             {:enumerated, Constants.by_name_atom(:property_identifier, ack.property_identifier)}
-           ),
+           ApplicationTags.encode_value({:enumerated, property_id}),
          {:ok, array_index} <-
            (if ack.property_array_index do
               with {:ok, index, _header} <-
@@ -163,6 +175,7 @@ defmodule BACnet.Protocol.Services.Ack.ReadRangeAck do
          {:ok, item_count, _header} <-
            ApplicationTags.encode_value({:unsigned_integer, ack.item_count}),
          {:ok, value} <- encode_item_data(ack.item_data),
+         :ok <- validate_item_count(ack.item_count, value, ack.object_identifier, property_id),
          {:ok, first_seq_num} <-
            (if ack.first_sequence_number do
               with {:ok, num, _header} <-
@@ -197,6 +210,45 @@ defmodule BACnet.Protocol.Services.Ack.ReadRangeAck do
     {:error, :invalid_parameter}
   end
 
+  @spec validate_item_count(
+          non_neg_integer(),
+          ApplicationTags.encoding_list(),
+          ObjectIdentifier.t(),
+          non_neg_integer()
+        ) :: :ok | {:error, :invalid_item_count}
+  defp validate_item_count(count, tags, object_identifier, property)
+
+  defp validate_item_count(0, [], _object_identifier, _property), do: :ok
+
+  # Each standard log record starts with its timestamp in context tag 0.
+  defp validate_item_count(
+         count,
+         [{:constructed, {0, [date: _date, time: _time], _length}} | _rest] = tags,
+         %ObjectIdentifier{type: type},
+         @log_buffer
+       )
+       when type in [:trend_log, :trend_log_multiple, :event_log] do
+    timestamps =
+      Enum.count_until(
+        tags,
+        &match?({:constructed, {0, [date: _date, time: _time], _length}}, &1),
+        count + 1
+      )
+
+    if count == timestamps, do: :ok, else: {:error, :invalid_item_count}
+  end
+
+  # The fallback treats each top-level tag as one item.
+  defp validate_item_count(count, tags, _object_identifier, _property)
+       when is_integer(count) and count > 0 do
+    if Enum.count_until(tags, fn _tag -> true end, count + 1) == count,
+      do: :ok,
+      else: {:error, :invalid_item_count}
+  end
+
+  defp validate_item_count(_count, _tags, _object_identifier, _property),
+    do: {:error, :invalid_item_count}
+
   defp encode_result_flag(%ResultFlags{} = flags) do
     ApplicationTags.encode_value(
       {:bitstring, {flags.first_item, flags.last_item, flags.more_items}}
@@ -214,12 +266,6 @@ defmodule BACnet.Protocol.Services.Ack.ReadRangeAck do
 
     case result do
       {:ok, list} ->
-        # TODO: Do we need to flatten the list?
-        # new_list =
-        #   list
-        #   |> Enum.reverse()
-        #   |> List.flatten()
-
         {:ok, Enum.reverse(list)}
 
       term ->

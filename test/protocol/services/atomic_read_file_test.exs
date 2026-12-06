@@ -204,6 +204,20 @@ defmodule BACnet.Test.Protocol.Services.AtomicReadFile do
              )
   end
 
+  test "encoding AtomicReadFile rejects a non-file object identifier" do
+    assert_raise FunctionClauseError, fn ->
+      AtomicReadFile.to_apdu(
+        %AtomicReadFile{
+          object_identifier: %ObjectIdentifier{type: :device, instance: 1},
+          stream_access: true,
+          start_position: 0,
+          requested_count: 1
+        },
+        []
+      )
+    end
+  end
+
   test "encoding AtomicReadFile preserves segmented_response_accepted=false" do
     service = %AtomicReadFile{
       object_identifier: %ObjectIdentifier{type: :file, instance: 1},

@@ -48,7 +48,7 @@ defmodule BACnet.Protocol.Services.LifeSafetyOperation do
   @type t :: %__MODULE__{
           requesting_process_identifier: ApplicationTags.unsigned32(),
           requesting_source: String.t(),
-          request: Constants.life_safety_operation(),
+          request: Constants.life_safety_operation() | non_neg_integer(),
           object_identifier: Protocol.ObjectIdentifier.t() | nil
         }
 
@@ -104,18 +104,17 @@ defmodule BACnet.Protocol.Services.LifeSafetyOperation do
            pattern_extract_tags(rest, {:tagged, {1, _t, _l}}, :character_string, false),
          {:ok, request, rest} <-
            pattern_extract_tags(rest, {:tagged, {2, _t, _l}}, :enumerated, false),
-         {:ok, request_c} <-
-           Constants.by_value_with_reason(
-             :life_safety_operation,
-             request,
-             {:unknown_life_safety_operation, request}
+         :ok <-
+           if(ApplicationTags.valid_uint?(request, 16),
+             do: :ok,
+             else: {:error, {:unknown_life_safety_operation, request}}
            ),
          {:ok, object_identifier, _rest} <-
            pattern_extract_tags(rest, {:tagged, {3, _t, _l}}, :object_identifier, true) do
       operation = %__MODULE__{
         requesting_process_identifier: process_identifier,
         requesting_source: source,
-        request: request_c,
+        request: Constants.by_value(:life_safety_operation, request, request),
         object_identifier: object_identifier
       }
 
@@ -150,14 +149,15 @@ defmodule BACnet.Protocol.Services.LifeSafetyOperation do
            ),
          {:ok, source, _header} <-
            ApplicationTags.encode_value({:character_string, service.requesting_source}),
-         {:ok, request_c} <-
-           Constants.by_name_with_reason(
-             :life_safety_operation,
-             service.request,
-             {:unknown_life_safety_operation, service.request}
+         request_code =
+           Constants.by_name(:life_safety_operation, service.request, service.request),
+         :ok <-
+           if(is_integer(request_code) and ApplicationTags.valid_uint?(request_code, 16),
+             do: :ok,
+             else: {:error, {:unknown_life_safety_operation, service.request}}
            ),
          {:ok, request, _header} <-
-           ApplicationTags.encode_value({:enumerated, request_c}),
+           ApplicationTags.encode_value({:enumerated, request_code}),
          {:ok, object_identifier} <-
            (case service.object_identifier do
               nil ->
