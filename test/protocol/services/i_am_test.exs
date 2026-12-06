@@ -100,6 +100,22 @@ defmodule BACnet.Test.Protocol.Services.IAmTest do
              })
   end
 
+  test "decoding IAm invalid max APDU" do
+    assert {:error, :invalid_max_apdu} =
+             IAm.from_apdu(%UnconfirmedServiceRequest{
+               service: :i_am,
+               parameters: [
+                 object_identifier: %ObjectIdentifier{
+                   instance: 111,
+                   type: :device
+                 },
+                 unsigned_integer: 0,
+                 enumerated: 3,
+                 unsigned_integer: 0
+               ]
+             })
+  end
+
   test "decoding IAm unknown segmentation" do
     assert {:error, {:unknown_segmentation, 255}} =
              IAm.from_apdu(%UnconfirmedServiceRequest{
@@ -160,6 +176,23 @@ defmodule BACnet.Test.Protocol.Services.IAmTest do
         []
       )
     end
+  end
+
+  test "encoding IAm invalid max APDU" do
+    assert {:error, :invalid_max_apdu} =
+             IAm.to_apdu(
+               %IAm{
+                 device: %ObjectIdentifier{
+                   instance: 111,
+                   type: :device
+                 },
+                 max_apdu: 0,
+                 segmentation_supported:
+                   Constants.macro_assert_name(:segmentation, :segmented_both),
+                 vendor_id: 255
+               },
+               []
+             )
   end
 
   test "encoding IAm unknown segmentation" do

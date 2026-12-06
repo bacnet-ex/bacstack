@@ -213,37 +213,60 @@ defmodule BACnet.Stack.BBMDTest do
              fd_row(bbmd, {192, 168, 5, 5}, 47_810)
 
     assert remaining in 85..90
-
-    send(bbmd, {:fd_reg_timer, @fd})
-    assert fd_row(bbmd, {192, 168, 5, 5}, 47_810)
   end
 
-  test "a renewed registration keeps the later expiry", %{client: client, transport: transport} do
+  test "a renewed registration ignores a timeout from its previous timer", %{
+    client: client,
+    transport: transport
+  } do
     bbmd = start_bbmd!(client)
-    register!(bbmd, transport, @fd, -29)
+    register!(bbmd, transport, @fd, 30)
+    previous_timer = :sys.get_state(bbmd).registrations[@fd].timer
     register!(bbmd, transport, @fd, 60)
+
+    assert Process.read_timer(previous_timer) == false
+    send(bbmd, {:timeout, previous_timer, {:fd_reg_timer, @fd}})
 
     assert %ForeignDeviceTableEntry{time_to_live: 60, remaining_time: remaining} =
              fd_row(bbmd, {192, 168, 5, 5}, 47_810)
 
     assert remaining in 85..90
-    Process.sleep(1_300)
-    send(bbmd, {:fd_reg_timer, @fd})
-    assert fd_row(bbmd, {192, 168, 5, 5}, 47_810).time_to_live == 60
   end
 
-  test "an expired registration is removed", %{client: client, transport: transport} do
+  test "FDT reports zero remaining time before an elapsed timer's timeout is handled", %{
+    client: client,
+    transport: transport
+  } do
     bbmd = start_bbmd!(client)
-    register!(bbmd, transport, @fd, -29)
-    send(bbmd, {:fd_reg_timer, @fd})
-    assert fd_row(bbmd, {192, 168, 5, 5}, 47_810)
+    register!(bbmd, transport, @fd, 60)
+    timer = :sys.get_state(bbmd).registrations[@fd].timer
 
-    Process.sleep(1_500)
-    send(bbmd, {:fd_reg_timer, @fd})
-    BBMD.get_foreign_device_table(bbmd)
-    refute fd_row(bbmd, {192, 168, 5, 5}, 47_810)
+    # Simulate the timer no longer running while the registration is still present.
+    assert is_integer(Process.cancel_timer(timer))
+    assert %ForeignDeviceTableEntry{remaining_time: 0} = fd_row(bbmd, {192, 168, 5, 5}, 47_810)
+  end
 
-    send(bbmd, {:fd_reg_timer, @other_fd})
+  test "a registration is removed as soon as its timer expires", %{
+    client: client,
+    transport: transport
+  } do
+    bbmd = start_bbmd!(client)
+    register!(bbmd, transport, @fd, 60)
+    assert 1 = :erlang.trace(bbmd, true, [:receive])
+
+    state =
+      :sys.replace_state(bbmd, fn state ->
+        update_in(state.registrations[@fd], fn registration ->
+          Process.cancel_timer(registration.timer)
+
+          # Expire the timer while a wall-clock deadline from registration would still be future.
+          %{registration | timer: :erlang.start_timer(0, self(), {:fd_reg_timer, @fd})}
+        end)
+      end)
+
+    timer = state.registrations[@fd].timer
+
+    assert_receive {:trace, ^bbmd, :receive, {:timeout, ^timer, {:fd_reg_timer, @fd}}}, 1_000
     assert BBMD.get_foreign_device_table(bbmd) == []
   end
 
@@ -577,8 +600,19 @@ defmodule BACnet.Stack.BBMDTest do
     transport: transport,
     who_is: who_is
   } do
-    :ok = FakeTransport.set_routed(transport, [@fd, {{192, 168, 1, 255}, 47_808}])
-    bbmd = start_bbmd!(client, bdt: [bdt({192, 168, 1, 0}, 47_808)])
+    remote_broadcast = {{192, 168, 1, 255}, 47_808}
+    origin_broadcast = {{192, 168, 5, 255}, 47_810}
+    :ok = FakeTransport.set_routed(transport, [@fd, remote_broadcast, origin_broadcast])
+
+    bbmd =
+      start_bbmd!(client,
+        bdt: [
+          bdt({192, 168, 1, 0}, 47_808),
+          bdt({192, 168, 5, 0}, 47_810),
+          bdt({10, 0, 0, 9}, 47_808)
+        ]
+      )
+
     register!(bbmd, transport, @fd, 60)
     register!(bbmd, transport, @other_fd, 60)
 
@@ -586,11 +620,69 @@ defmodule BACnet.Stack.BBMDTest do
     BBMD.get_foreign_device_table(bbmd)
     sent = drain()
 
-    for dest <- [{{192, 168, 1, 255}, 47_808}, @other_fd, @broadcast] do
-      assert Enum.any?(sent, fn item -> match_forward(item, dest, who_is, @fd) end)
-    end
+    assert length(sent) == 3
+    assert Enum.any?(sent, &match_forward(&1, remote_broadcast, who_is, @fd))
+    assert Enum.any?(sent, &match_forward(&1, @other_fd, who_is, @fd))
+    assert Enum.any?(sent, &match_forward(&1, @broadcast, who_is, @fd))
+  end
 
-    refute Enum.any?(sent, fn {dest, _data, _opts} -> dest == @fd end)
+  test "a BDT send failure returns one distribution NAK and still forwards to the remaining targets",
+       %{client: client, transport: transport, who_is: who_is} do
+    failed_peer = {{192, 168, 1, 255}, 47_808}
+    other_peer = {{172, 16, 0, 9}, 47_808}
+    :ok = FakeTransport.set_routed(transport, [failed_peer, other_peer])
+
+    :ok =
+      FakeTransport.set_send_result(transport, fn
+        ^failed_peer, _data, _opts -> {:error, :unreachable}
+        _dest, _data, _opts -> :ok
+      end)
+
+    bbmd =
+      start_bbmd!(client,
+        bdt: [bdt({192, 168, 1, 0}, 47_808), bdt({172, 16, 0, 9}, 47_808, {255, 255, 255, 255})]
+      )
+
+    register!(bbmd, transport, @fd, 60)
+    register!(bbmd, transport, @other_fd, 60)
+
+    send(bbmd, client_msg(who_is, @fd, :distribute_broadcast_to_network, npci()))
+    assert_nak(bbmd, @fd, :distribute_broadcast_to_network_nak)
+
+    sent = drain()
+    assert length(sent) == 4
+    assert Enum.any?(sent, &match_forward(&1, failed_peer, who_is, @fd))
+    assert Enum.any?(sent, &match_forward(&1, other_peer, who_is, @fd))
+    assert Enum.any?(sent, &match_forward(&1, @other_fd, who_is, @fd))
+    assert Enum.any?(sent, &match_forward(&1, @broadcast, who_is, @fd))
+  end
+
+  test "an FDT send failure returns one distribution NAK and still forwards to the remaining targets",
+       %{client: client, transport: transport, who_is: who_is} do
+    remote_broadcast = {{192, 168, 1, 255}, 47_808}
+    reachable_fd = {{172, 16, 0, 9}, 47_808}
+    :ok = FakeTransport.set_routed(transport, [remote_broadcast])
+
+    bbmd = start_bbmd!(client, bdt: [bdt({192, 168, 1, 0}, 47_808)])
+    register!(bbmd, transport, @fd, 60)
+    register!(bbmd, transport, @other_fd, 60)
+    register!(bbmd, transport, reachable_fd, 60)
+
+    :ok =
+      FakeTransport.set_send_result(transport, fn
+        @other_fd, _data, _opts -> {:error, :unreachable}
+        _dest, _data, _opts -> :ok
+      end)
+
+    send(bbmd, client_msg(who_is, @fd, :distribute_broadcast_to_network, npci()))
+    assert_nak(bbmd, @fd, :distribute_broadcast_to_network_nak)
+
+    sent = drain()
+    assert length(sent) == 4
+    assert Enum.any?(sent, &match_forward(&1, remote_broadcast, who_is, @fd))
+    assert Enum.any?(sent, &match_forward(&1, @other_fd, who_is, @fd))
+    assert Enum.any?(sent, &match_forward(&1, reachable_fd, who_is, @fd))
+    assert Enum.any?(sent, &match_forward(&1, @broadcast, who_is, @fd))
   end
 
   test "distribute broadcast with an address that cannot be encoded is rejected", %{
@@ -660,6 +752,21 @@ defmodule BACnet.Stack.BBMDTest do
     register!(bbmd, transport, source, 60)
     send(bbmd, client_msg(who_is, source, :distribute_broadcast_to_network, npci()))
     BBMD.get_foreign_device_table(bbmd)
+    assert [{@broadcast, data, opts}] = drain()
+    assert data == encoded(who_is)
+    assert opts[:bvlc] == nil
+  end
+
+  test "proxy mode returns a distribution NAK when a foreign device needs an unencodable header",
+       %{client: client, transport: transport, who_is: who_is} do
+    bbmd = start_bbmd!(client, proxy_mode: true)
+    source = {{1, 2, 3}, 47_808}
+    register!(bbmd, transport, source, 60)
+    register!(bbmd, transport, @other_fd, 60)
+
+    send(bbmd, client_msg(who_is, source, :distribute_broadcast_to_network, npci()))
+    assert_nak(bbmd, source, :distribute_broadcast_to_network_nak)
+
     assert [{@broadcast, data, opts}] = drain()
     assert data == encoded(who_is)
     assert opts[:bvlc] == nil

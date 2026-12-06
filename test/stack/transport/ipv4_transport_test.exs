@@ -23,8 +23,8 @@ defmodule BACnet.Stack.Transport.IPv4TransportTest do
 
     assert IPv4Transport.valid_destination?({{1, 2, 3, 4}, 47_808})
     assert IPv4Transport.valid_destination?({{255, 255, 255, 255}, 65_535})
+    assert IPv4Transport.valid_destination?({{1, 2, 3, 0}, 1})
     refute IPv4Transport.valid_destination?({{0, 0, 0, 1}, 1})
-    refute IPv4Transport.valid_destination?({{1, 2, 3, 0}, 1})
     refute IPv4Transport.valid_destination?({{1, 2, 3, 4}, 0})
     refute IPv4Transport.valid_destination?(:peer)
   end

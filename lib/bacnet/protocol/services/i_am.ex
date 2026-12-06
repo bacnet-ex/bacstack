@@ -35,6 +35,8 @@ defmodule BACnet.Protocol.Services.IAm do
 
   @behaviour Protocol.Services.Behaviour
 
+  @min_apdu Constants.macro_by_name(:max_apdu_length_accepted_value, :octets_50)
+
   @typedoc """
   Parameters for the I-Am service (unconfirmed).
 
@@ -43,7 +45,7 @@ defmodule BACnet.Protocol.Services.IAm do
   """
   @type t :: %__MODULE__{
           device: Protocol.ObjectIdentifier.t(),
-          max_apdu: pos_integer(),
+          max_apdu: unquote(@min_apdu)..65_535,
           segmentation_supported: Constants.segmentation(),
           vendor_id: ApplicationTags.unsigned16()
         }
@@ -95,6 +97,11 @@ defmodule BACnet.Protocol.Services.IAm do
                  do: :ok,
                  else: {:error, :invalid_vendor_id_value}
                ),
+             :ok <-
+               if(apdu >= @min_apdu,
+                 do: :ok,
+                 else: {:error, :invalid_max_apdu}
+               ),
              {:ok, seg_c} <-
                Constants.by_value_with_reason(
                  :segmentation,
@@ -140,6 +147,11 @@ defmodule BACnet.Protocol.Services.IAm do
       when is_integer(apdu) and apdu >= 0 and
              is_integer(vendor) and vendor >= 0 do
     with :ok <-
+           if(apdu >= @min_apdu,
+             do: :ok,
+             else: {:error, :invalid_max_apdu}
+           ),
+         :ok <-
            if(ApplicationTags.valid_uint?(vendor, 16),
              do: :ok,
              else: {:error, :invalid_vendor_id_value}

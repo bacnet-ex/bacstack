@@ -401,7 +401,7 @@ defmodule BACnet.Stack.Transport.IPv4Transport do
     case destination do
       {{ip_a, ip_b, ip_c, ip_d}, port}
       when ip_a in 1..255 and ip_b in 0..255 and ip_c in 0..255 and
-             ip_d in 1..255 and port in 1..65_535 ->
+             ip_d in 0..255 and port in 1..65_535 ->
         true
 
       _else ->
@@ -441,7 +441,7 @@ defmodule BACnet.Stack.Transport.IPv4Transport do
            (case destination do
               {{ip_a, ip_b, ip_c, ip_d} = dest_addr, port}
               when ip_a in 1..255 and ip_b in 0..255 and ip_c in 0..255 and
-                     ip_d in 1..255 and port in 1..65_535 ->
+                     ip_d in 0..255 and port in 1..65_535 ->
                 # Also make sure the UDP broadcast address all 255 is considered
                 is_broadcast =
                   {255, 255, 255, 255} == dest_addr or

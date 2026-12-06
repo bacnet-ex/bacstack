@@ -123,11 +123,10 @@ defmodule BACnet.Stack.BBMD do
             target: {:inet.ip_address(), :inet.port_number()},
             state: :active | :waiting_for_ack | :uninitialized,
             timer: reference(),
-            ttl: non_neg_integer(),
-            expires_at: NaiveDateTime.t() | nil
+            ttl: non_neg_integer()
           }
 
-    @keys [:target, :state, :timer, :ttl, :expires_at]
+    @keys [:target, :state, :timer, :ttl]
     @enforce_keys @keys
     defstruct @keys
   end
@@ -519,9 +518,8 @@ defmodule BACnet.Stack.BBMD do
     reg = %Registration{
       target: source_address,
       state: :active,
-      timer: Process.send_after(self(), {:fd_reg_timer, source_address}, (fd_ttl + 30) * 1_000),
-      ttl: fd_ttl,
-      expires_at: NaiveDateTime.add(NaiveDateTime.utc_now(), fd_ttl + 30, :second)
+      timer: :erlang.start_timer((fd_ttl + 30) * 1_000, self(), {:fd_reg_timer, source_address}),
+      ttl: fd_ttl
     }
 
     Telemetry.execute_bbmd_add_fd_registration(self(), source_address, reg, state)
@@ -825,7 +823,7 @@ defmodule BACnet.Stack.BBMD do
           state
         )
 
-        distribute_broadcast_to_fdt(new_bvlc, apdu, npci, state, source_address)
+        _distrib = distribute_broadcast_to_fdt(new_bvlc, apdu, npci, state, source_address)
 
       {:error, error} ->
         Logger.info(fn ->
@@ -870,7 +868,7 @@ defmodule BACnet.Stack.BBMD do
       state
     )
 
-    distribute_broadcast_to_all_devices(apdu, npci, state, source_address)
+    _distrib = distribute_broadcast_to_all_devices(apdu, npci, state, source_address)
 
     {:noreply, state}
   end
@@ -888,124 +886,119 @@ defmodule BACnet.Stack.BBMD do
     end)
 
     # Only accept Distribute-Broadcast-To-Network from registered Foreign Devices
-    if Map.has_key?(state.registrations, source_address) do
-      Telemetry.execute_bbmd_distribute_broadcast(
-        self(),
-        source_address,
-        :distribute_broadcast_to_network,
-        apdu,
-        npci,
-        state
-      )
+    successful =
+      if Map.has_key?(state.registrations, source_address) do
+        Telemetry.execute_bbmd_distribute_broadcast(
+          self(),
+          source_address,
+          :distribute_broadcast_to_network,
+          apdu,
+          npci,
+          state
+        )
 
-      distribute_broadcast_to_all_devices(apdu, npci, state, source_address)
-
-      bvlc_encode =
-        if state.opts.proxy_mode do
-          {:ok, nil}
-        else
-          BvlcForwardedNPDU.encode(%BvlcForwardedNPDU{
-            originating_ip: orig_ip,
-            originating_port: orig_port
-          })
-        end
-
-      case bvlc_encode do
-        {:ok, new_bvlc} ->
-          log_debug(fn ->
-            "BBMD: Distribute APDU as broadcast to client #{format_ip(state.client.ip_addr)}"
-          end)
-
-          send_opts =
-            if state.opts.proxy_mode do
-              []
-            else
-              [
-                bvlc:
-                  <<Constants.macro_by_name(:bvlc_result_purpose, :bvlc_forwarded_npdu),
-                    new_bvlc::binary>>,
-                npci: npci
-              ]
-            end
-
-          case Client.send(state.client.ref, state.client.broadcast_addr, apdu, send_opts) do
-            :ok ->
-              :ok
-
-            {:error, error} ->
-              Logger.error(fn ->
-                "BBMD has encountered a transport error while trying " <>
-                  "to distribute APDU to network as broadcast, got: " <>
-                  inspect(error)
-              end)
-
-              Telemetry.execute_bbmd_exception(
-                self(),
-                :error,
-                error,
-                [Telemetry.make_stacktrace_from_env(__ENV__)],
-                %{},
-                state
-              )
-
-              # Send NAK on failure of local broadcast
-              trans_mod.send(
-                state.client.portal,
-                source_address,
-                <<Constants.macro_by_name(
-                    :bvlc_result_format,
-                    :distribute_broadcast_to_network_nak
-                  )::size(16)>>,
-                bvlc: <<Constants.macro_by_name(:bvlc_result_purpose, :bvlc_result)>>,
-                npci: false
-              )
+        # The registered sender is excluded from the fan-out
+        distrib =
+          if state.bdt == [] and map_size(state.registrations) == 1 do
+            true
+          else
+            distribute_broadcast_to_all_devices(apdu, npci, state, source_address)
           end
 
-        {:error, error} ->
-          Logger.info(fn ->
-            "BBMD: Invalid source_address for distribute APDU" <>
-              ", error: " <>
-              inspect(error) <>
-              ", got: " <>
-              format_ip(source_address) <>
-              ", returning NAK"
-          end)
+        bvlc_encode =
+          if state.opts.proxy_mode do
+            {:ok, nil}
+          else
+            BvlcForwardedNPDU.encode(%BvlcForwardedNPDU{
+              originating_ip: orig_ip,
+              originating_port: orig_port
+            })
+          end
 
-          Telemetry.execute_bbmd_exception(
-            self(),
-            :error,
-            error,
-            [Telemetry.make_stacktrace_from_env(__ENV__)],
-            %{},
-            state
-          )
+        case bvlc_encode do
+          {:ok, new_bvlc} ->
+            log_debug(fn ->
+              "BBMD: Distribute APDU as broadcast to client #{format_ip(state.client.ip_addr)}"
+            end)
 
-          # Send NAK on failure of local broadcast
-          trans_mod.send(
-            state.client.portal,
-            source_address,
-            <<Constants.macro_by_name(
-                :bvlc_result_format,
-                :distribute_broadcast_to_network_nak
-              )::size(16)>>,
-            bvlc: <<Constants.macro_by_name(:bvlc_result_purpose, :bvlc_result)>>,
-            npci: false
-          )
+            send_opts =
+              if state.opts.proxy_mode do
+                []
+              else
+                [
+                  bvlc:
+                    <<Constants.macro_by_name(:bvlc_result_purpose, :bvlc_forwarded_npdu),
+                      new_bvlc::binary>>,
+                  npci: npci
+                ]
+              end
+
+            distrib_local =
+              case Client.send(state.client.ref, state.client.broadcast_addr, apdu, send_opts) do
+                :ok ->
+                  true
+
+                {:error, error} ->
+                  Logger.error(fn ->
+                    "BBMD has encountered a transport error while trying " <>
+                      "to distribute APDU to network as broadcast, got: " <>
+                      inspect(error)
+                  end)
+
+                  Telemetry.execute_bbmd_exception(
+                    self(),
+                    :error,
+                    error,
+                    [Telemetry.make_stacktrace_from_env(__ENV__)],
+                    %{},
+                    state
+                  )
+
+                  false
+              end
+
+            distrib and distrib_local
+
+          {:error, error} ->
+            Logger.info(fn ->
+              "BBMD: Invalid source_address for distribute APDU" <>
+                ", error: " <>
+                inspect(error) <>
+                ", got: " <>
+                format_ip(source_address) <>
+                ", returning NAK"
+            end)
+
+            Telemetry.execute_bbmd_exception(
+              self(),
+              :error,
+              error,
+              [Telemetry.make_stacktrace_from_env(__ENV__)],
+              %{},
+              state
+            )
+
+            false
+        end
+      else
+        Logger.info(fn ->
+          "BBMD: Unknown Foreign Device for distribute APDU, returning NAK"
+        end)
+
+        Telemetry.execute_bbmd_exception(
+          self(),
+          :error,
+          :unknown_foreign_device,
+          [Telemetry.make_stacktrace_from_env(__ENV__)],
+          %{},
+          state
+        )
+
+        false
       end
-    else
-      Logger.info(fn ->
-        "BBMD: Unknown Foreign Device for distribute APDU, returning NAK"
-      end)
 
-      Telemetry.execute_bbmd_exception(
-        self(),
-        :error,
-        :unknown_foreign_device,
-        [Telemetry.make_stacktrace_from_env(__ENV__)],
-        %{},
-        state
-      )
-
+    # Send NAK on failure of broadcast or send to FDT/BDT (or encode error)
+    if not successful do
       trans_mod.send(
         state.client.portal,
         source_address,
@@ -1043,7 +1036,7 @@ defmodule BACnet.Stack.BBMD do
           state
         )
 
-        distribute_broadcast_to_fdt(new_bvlc, apdu, npci, state, source_address)
+        _distrib = distribute_broadcast_to_fdt(new_bvlc, apdu, npci, state, source_address)
 
         # J.4.5: directed broadcasts and messages from the local subnet have
         # already reached local devices. The own BDT mask selects reception mode.
@@ -1088,34 +1081,24 @@ defmodule BACnet.Stack.BBMD do
     {:noreply, state}
   end
 
-  def handle_info({:fd_reg_timer, key}, %State{} = state) do
+  def handle_info({:timeout, timer, {:fd_reg_timer, key}}, %State{} = state) do
     # FD registration timer triggered
     # We need to check if the FD registration has expired and remove it
     log_debug(fn -> "BBMD: Received fd_reg_timer request for #{format_ip(key)}" end)
 
-    new_state =
-      case Map.fetch(state.registrations, key) do
-        {:ok, %Registration{} = reg} ->
-          if reg.state != :active or
-               NaiveDateTime.compare(reg.expires_at, NaiveDateTime.utc_now()) != :gt do
-            Logger.debug(fn ->
-              "BBMD detected that Foreign Device registration for target " <>
-                format_ip(reg.target) <> " has expired, removing"
-            end)
+    case Map.fetch(state.registrations, key) do
+      {:ok, %Registration{timer: ^timer} = reg} ->
+        Logger.debug(fn ->
+          "BBMD detected that Foreign Device registration for target " <>
+            format_ip(reg.target) <> " has expired, removing"
+        end)
 
-            Telemetry.execute_bbmd_del_fd_registration(self(), nil, reg, state)
+        Telemetry.execute_bbmd_del_fd_registration(self(), nil, reg, state)
+        {:noreply, %State{state | registrations: Map.delete(state.registrations, key)}}
 
-            Process.cancel_timer(reg.timer)
-            %State{state | registrations: Map.delete(state.registrations, key)}
-          else
-            state
-          end
-
-        :error ->
-          state
-      end
-
-    {:noreply, new_state}
+      _other ->
+        {:noreply, state}
+    end
   end
 
   def handle_info(_msg, %State{} = state) do
@@ -1304,24 +1287,29 @@ defmodule BACnet.Stack.BBMD do
           optional({:inet.ip_address(), 1..65_535}) => Registration.t()
         }) :: [ForeignDeviceTableEntry.t()]
   defp calculate_foreign_device_table(registrations) when is_map(registrations) do
-    time_now = NaiveDateTime.utc_now()
-
     Enum.map(registrations, fn {_key, %Registration{target: {ip, port}} = reg} ->
+      remaining_time =
+        case Process.read_timer(reg.timer) do
+          false -> 0
+          milliseconds -> min(div(milliseconds, 1_000), 65_535)
+        end
+
       %ForeignDeviceTableEntry{
         ip: ip,
         port: port,
         time_to_live: reg.ttl,
-        remaining_time: min(max(NaiveDateTime.diff(reg.expires_at, time_now, :second), 0), 65_535)
+        remaining_time: remaining_time
       }
     end)
   end
 
+  # Returns true if all sends were successful
   @spec distribute_broadcast_to_all_devices(
           Protocol.apdu(),
           NPCI.t(),
           State.t(),
           {:inet.ip_address(), :inet.port_number()}
-        ) :: :ok
+        ) :: boolean()
   defp distribute_broadcast_to_all_devices(
          apdu,
          npci,
@@ -1333,8 +1321,9 @@ defmodule BACnet.Stack.BBMD do
            originating_port: orig_port
          }) do
       {:ok, new_bvlc} ->
-        distribute_broadcast_to_bdt(new_bvlc, apdu, npci, state, source_address)
-        distribute_broadcast_to_fdt(new_bvlc, apdu, npci, state, source_address)
+        bdt_successful = distribute_broadcast_to_bdt(new_bvlc, apdu, npci, state, source_address)
+        fdt_successful = distribute_broadcast_to_fdt(new_bvlc, apdu, npci, state, source_address)
+        bdt_successful and fdt_successful
 
       {:error, error} ->
         Logger.info(fn ->
@@ -1343,18 +1332,19 @@ defmodule BACnet.Stack.BBMD do
             inspect(error) <>
             ", got: " <> format_ip(source_address)
         end)
-    end
 
-    :ok
+        false
+    end
   end
 
+  # Returns true if all sends were successful
   @spec distribute_broadcast_to_bdt(
           binary(),
           Protocol.apdu(),
           NPCI.t(),
           State.t(),
           {:inet.ip_address(), :inet.port_number()}
-        ) :: :ok
+        ) :: boolean()
   defp distribute_broadcast_to_bdt(
          bvlc,
          apdu,
@@ -1362,78 +1352,85 @@ defmodule BACnet.Stack.BBMD do
          %State{client: %{transport_module: trans_mod, transport: trans_pid}} = state,
          {orig_ip, orig_port}
        ) do
-    for %BroadcastDistributionTableEntry{} = bdt <- state.bdt,
-        bdt.ip != elem(state.client.ip_addr, 0),
-        elem(bdt.ip, 0) != 127 do
-      # As defined by ASHRAE 135 Annex J.4.5
+    results =
+      for %BroadcastDistributionTableEntry{} = bdt <- state.bdt,
+          bdt.ip != elem(state.client.ip_addr, 0),
+          elem(bdt.ip, 0) != 127 do
+        # As defined by ASHRAE 135 Annex J.4.5
 
-      # Calculate IPv4 address string and subnet mask as integer from the BDT entry
-      ip4 = :inet.ntoa(bdt.ip)
-      mask = calculate_bitlength(bdt.mask)
+        # Calculate IPv4 address string and subnet mask as integer from the BDT entry
+        ip4 = :inet.ntoa(bdt.ip)
+        mask = calculate_bitlength(bdt.mask)
 
-      # Skip local destinations and the origin subnet, whose devices have
-      # already received this broadcast.
-      case CIDR.parse("#{ip4}/#{mask}") do
-        %CIDR{} = cidr ->
-          destination = {cidr.last, bdt.port}
+        # Skip local destinations and the origin subnet, whose devices have
+        # already received this broadcast.
+        case CIDR.parse("#{ip4}/#{mask}") do
+          %CIDR{} = cidr ->
+            destination = {cidr.last, bdt.port}
 
-          cond do
-            # As defined by ASHRAE 135 Annex J.4.5
-            not trans_mod.destination_routed?(trans_pid, destination) ->
-              log_debug(fn ->
-                "BBMD: Skip distribute broadcast APDU to destination " <>
-                  format_ip(destination) <>
-                  " through BDT entry " <>
-                  format_ip(bdt.ip) <>
-                  "/" <>
-                  format_ip(bdt.mask) <>
-                  " to our own IP subnet"
-              end)
+            cond do
+              # As defined by ASHRAE 135 Annex J.4.5
+              not trans_mod.destination_routed?(trans_pid, destination) ->
+                log_debug(fn ->
+                  "BBMD: Skip distribute broadcast APDU to destination " <>
+                    format_ip(destination) <>
+                    " through BDT entry " <>
+                    format_ip(bdt.ip) <>
+                    "/" <>
+                    format_ip(bdt.mask) <>
+                    " to our own IP subnet"
+                end)
 
-            # Prevent potential broadcast loop AND it makes no sense to send the broadcast to the same
-            # IP network it came from (which should never happen in a properly configured BACnet network)
-            {:ok, true} == CIDR.match(cidr, orig_ip) and orig_port == bdt.port ->
-              log_debug(fn ->
-                "BBMD: Skip distribute broadcast APDU to destination " <>
-                  format_ip(destination) <>
-                  " through BDT entry " <>
-                  format_ip(bdt.ip) <>
-                  "/" <>
-                  format_ip(bdt.mask) <>
-                  " due to the IP subnet and port equal to origin"
-              end)
+                :ok
 
-            true ->
-              log_debug(fn ->
-                "BBMD: Distribute broadcast APDU to destination " <>
-                  format_ip(destination) <>
-                  " through BDT entry " <> format_ip(bdt.ip) <> "/" <> format_ip(bdt.mask)
-              end)
+              # Prevent potential broadcast loop AND it makes no sense to send the broadcast to the same
+              # IP network it came from (which should never happen in a properly configured BACnet network)
+              {:ok, true} == CIDR.match(cidr, orig_ip) and orig_port == bdt.port ->
+                log_debug(fn ->
+                  "BBMD: Skip distribute broadcast APDU to destination " <>
+                    format_ip(destination) <>
+                    " through BDT entry " <>
+                    format_ip(bdt.ip) <>
+                    "/" <>
+                    format_ip(bdt.mask) <>
+                    " due to the IP subnet and port equal to origin"
+                end)
 
-              case Client.send(state.client.ref, destination, apdu,
-                     bvlc:
-                       <<Constants.macro_by_name(:bvlc_result_purpose, :bvlc_forwarded_npdu),
-                         bvlc::binary>>,
-                     npci: npci
-                   ) do
-                :ok ->
-                  :ok
+                :ok
 
-                {:error, error} ->
-                  Logger.error(fn ->
-                    "BBMD has encountered a transport error while trying to " <>
-                      "distribute broadcast APDU to BDT entry, " <>
-                      "got: " <> inspect(error)
-                  end)
-              end
-          end
+              true ->
+                log_debug(fn ->
+                  "BBMD: Distribute broadcast APDU to destination " <>
+                    format_ip(destination) <>
+                    " through BDT entry " <> format_ip(bdt.ip) <> "/" <> format_ip(bdt.mask)
+                end)
 
-        _other ->
-          :ok
+                case Client.send(state.client.ref, destination, apdu,
+                       bvlc:
+                         <<Constants.macro_by_name(:bvlc_result_purpose, :bvlc_forwarded_npdu),
+                           bvlc::binary>>,
+                       npci: npci
+                     ) do
+                  :ok ->
+                    :ok
+
+                  {:error, error} ->
+                    Logger.error(fn ->
+                      "BBMD has encountered a transport error while trying to " <>
+                        "distribute broadcast APDU to BDT entry, " <>
+                        "got: " <> inspect(error)
+                    end)
+
+                    :error
+                end
+            end
+
+          _other ->
+            :ok
+        end
       end
-    end
 
-    :ok
+    Enum.all?(results, &(&1 == :ok))
   end
 
   @spec forwarded_npdu_unicast?(State.t()) :: boolean()
@@ -1445,13 +1442,14 @@ defmodule BACnet.Stack.BBMD do
     end
   end
 
+  # Returns true if all sends were successful
   @spec distribute_broadcast_to_fdt(
           binary(),
           Protocol.apdu(),
           NPCI.t(),
           State.t(),
           {:inet.ip_address(), :inet.port_number()}
-        ) :: :ok
+        ) :: boolean()
   defp distribute_broadcast_to_fdt(
          bvlc,
          apdu,
@@ -1459,33 +1457,34 @@ defmodule BACnet.Stack.BBMD do
          %State{} = state,
          source_address
        ) do
-    for {_key, %Registration{} = fd} <- state.registrations, fd.target != source_address do
-      log_debug(fn ->
-        "BBMD: Distribute broadcast APDU to " <>
-          "Foreign Device #{format_ip(fd.target)}"
-      end)
+    results =
+      for {_key, %Registration{} = fd} <- state.registrations, fd.target != source_address do
+        log_debug(fn ->
+          "BBMD: Distribute broadcast APDU to " <>
+            "Foreign Device #{format_ip(fd.target)}"
+        end)
 
-      case Client.send(state.client.ref, fd.target, apdu,
-             bvlc:
-               <<Constants.macro_by_name(:bvlc_result_purpose, :bvlc_forwarded_npdu),
-                 bvlc::binary>>,
-             npci: npci
-           ) do
-        :ok ->
-          :ok
+        case Client.send(state.client.ref, fd.target, apdu,
+               bvlc:
+                 <<Constants.macro_by_name(:bvlc_result_purpose, :bvlc_forwarded_npdu),
+                   bvlc::binary>>,
+               npci: npci
+             ) do
+          :ok ->
+            :ok
 
-        {:error, error} ->
-          Logger.error(fn ->
-            "BBMD has encountered a transport error while trying to " <>
-              "distribute broadcast APDU to Foreign Device, " <>
-              "got: " <> inspect(error)
-          end)
+          {:error, error} ->
+            Logger.error(fn ->
+              "BBMD has encountered a transport error while trying to " <>
+                "distribute broadcast APDU to Foreign Device, " <>
+                "got: " <> inspect(error)
+            end)
 
-          :ok
+            :error
+        end
       end
-    end
 
-    :ok
+    Enum.all?(results, &(&1 == :ok))
   end
 
   # Calculate the bitmask length of a subnet mask (netmask)

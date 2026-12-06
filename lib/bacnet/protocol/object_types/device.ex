@@ -308,7 +308,15 @@ defmodule BACnet.Protocol.ObjectTypes.Device do
     field(:protocol_version, non_neg_integer(), required: true, readonly: true, default: 1)
 
     # Protocol Revision: 0 = Property is absent (implementation prior to the first protocol revision!)
-    field(:protocol_revision, non_neg_integer(), required: true, readonly: true, default: 0)
+    field(:protocol_revision, non_neg_integer(),
+      required: true,
+      readonly: true,
+      default:
+        Constants.by_name!(
+          :protocol_revision,
+          Constants.macro_by_name(:protocol_revision, :default)
+        )
+    )
 
     field(:device_uuid, binary(),
       readonly: true,
